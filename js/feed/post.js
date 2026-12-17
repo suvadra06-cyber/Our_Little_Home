@@ -1,0 +1,98 @@
+// One post with its comments. Comments can be replied to, edited and deleted.
+import { sb, q, read } from '../core/supa.js';
+import { state, isOwner } from '../core/store.js';
+import { h, topbar, spinner, empty, errorBox, menu, confirmDialog, promptDialog, toastError, timeAgo, autoGrow, icon } from '../core/ui.js';
+import { avatar } from '../storage/media.js';
+import { postCard } from './post-card.js';
+
+export default async function render(root, { id }) {
+  root.append(topbar({ title: 'Post', back: true }));
+  const body = h('div', null, spinner());
+  root.append(body);
+
+  let post;
+  try {
+    [post] = await read('feed', { p_post: id, p_limit: 1 });
+  } catch (e) { body.replaceChildren(errorBox(e, () => location.reload())); return; }
+  if (!post) { body.replaceChildren(empty('🫧', 'Post not found', 'It may have been deleted.', h('a', { class: 'btn', href: '#/' }, 'Back to feed'))); return; }
+
+  const list = h('div', { class: 'comments', 'aria-label': 'Comments', 'aria-live': 'polite' });
+  body.replaceChildren(
+    postCard(post, { eagerFirst: true, hideCommentLink: true, fullCaption: true, onDeleted: () => history.back() }),
+    list);
+
+  // ---- composer ----
+  let replyTo = null;
+  const replying = h('div', { class: 'replying', hidden: true });
+  const ta = h('textarea', { rows: 1, maxLength: 1000, placeholder: 'Add a comment…', 'aria-label': 'Write a comment' });
+  const send = h('button', { type: 'submit', class: 'send-btn', 'aria-label': 'Post comment', disabled: true }, icon('send'));
+  ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); });
+  const fit = autoGrow(ta);
+  const form = h('form', { onsubmit: submit }, avatar(state.me, 34), ta, send);
+  root.append(h('div', { class: 'composer-bar' }, replying, form));
+
+  function setReply(c) {
+    replyTo = c;
+    replying.hidden = !c;
+    replying.replaceChildren(...(c ? [h('span', null, 'Replying to ', h('b', null, c.author.display_name)),
+      h('button', { type: 'button', class: 'linklike', onclick: () => setReply(null) }, 'Cancel')] : []));
+    if (c) ta.focus();
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    const text = ta.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try {
+      await q(() => sb.from('comments').insert({ post_id: post.id, body: text, parent_id: replyTo?.id ?? null }));
+      ta.value = ''; fit(); setReply(null);
+      await load();
+      list.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } catch (err) { toastError(err); }
+    finally { send.disabled = !ta.value.trim(); }
+  }
+
+  // ---- list ----
+  async function load() {
+    try {
+      const rows = await read('post_comments', { p_post: post.id });
+      post.comment_count = rows.length;
+      if (!rows.length) { list.replaceChildren(h('p', { class: 'center muted', style: { padding: '20px' } }, 'No comments yet. Say something sweet 💬')); return; }
+      const top = rows.filter(r => !r.parent_id);
+      const replies = rows.filter(r => r.parent_id);
+      list.replaceChildren(...top.flatMap(c => [comment(c, false), ...replies.filter(r => r.parent_id === c.id).map(r => comment(r, true))]));
+    } catch (e2) { list.replaceChildren(errorBox(e2, load)); }
+  }
+
+  function comment(c, isReply) {
+    const mine = c.author_id === state.me.id;
+    const canDelete = mine || post.author_id === state.me.id || isOwner();
+    const text = h('p', null, h('b', null, h('a', { href: `#/profile/${c.author_id}`, style: { textDecoration: 'none' } }, c.author.display_name)), ' ', c.body);
+    return h('div', { class: `comment ${isReply ? 'reply' : ''}` },
+      h('a', { href: `#/profile/${c.author_id}`, 'aria-label': c.author.display_name }, avatar(c.author, isReply ? 28 : 34)),
+      h('div', { class: 'bubble' }, text,
+        h('div', { class: 'meta' },
+          h('time', { dateTime: c.created_at }, timeAgo(c.created_at)),
+          c.edited_at ? h('span', null, 'edited') : null,
+          h('button', { type: 'button', onclick: () => setReply(c) }, 'Reply'),
+          (mine || canDelete) ? h('button', { type: 'button', 'aria-label': 'Comment options', onclick: () => menu([
+            mine && { label: 'Edit', icon: 'edit', onClick: () => edit(c) },
+            canDelete && { label: 'Delete', icon: 'trash', danger: true, onClick: () => del(c) },
+          ]) }, '•••') : null)));
+  }
+
+  async function edit(c) {
+    const t = await promptDialog('Edit comment', { value: c.body, multiline: true, maxLength: 1000 });
+    if (t == null || !t.trim() || t.trim() === c.body) return;
+    try { await q(() => sb.from('comments').update({ body: t.trim() }).eq('id', c.id)); load(); }
+    catch (e) { toastError(e); }
+  }
+  async function del(c) {
+    if (!(await confirmDialog('Delete this comment?', { ok: 'Delete', danger: true, detail: c.parent_id ? null : 'Replies to it will be deleted too.' }))) return;
+    try { await q(() => sb.from('comments').delete().eq('id', c.id)); load(); }
+    catch (e) { toastError(e); }
+  }
+
+  await load();
+}

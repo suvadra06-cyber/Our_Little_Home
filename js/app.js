@@ -1,0 +1,169 @@
+// Our Little Home — app start-up.
+// Flow: session? → me() → approved ? main app : waiting screens.
+import { sb, read, rpc } from './core/supa.js';
+import { state, on, rememberProfile } from './core/store.js';
+import { route, startRouter, stopRouter } from './core/router.js';
+import { startRealtime, stopRealtime } from './core/realtime.js';
+import { toast, mount } from './core/ui.js';
+import { confetti } from './core/fx.js';
+import { avatar, removeFiles } from './storage/media.js';
+import { renderAuth } from './auth/auth.js';
+import { renderGate } from './auth/gate.js';
+
+// ---- Routes (screens are loaded on demand, so the first load stays small) ----
+route('/', () => import('./feed/feed.js'), { tab: 'home', keepScroll: true });
+route('/post/:id', () => import('./feed/post.js'), { tab: 'home' });
+route('/new', () => import('./feed/compose.js'), { tab: 'new' });
+route('/search', () => import('./search/search.js'), { tab: 'search' });
+route('/chats', () => import('./chat/chats.js'), { tab: 'chats' });
+route('/chat/:id', () => import('./chat/thread.js'), { tab: 'chats', hideTabbar: true, noFocus: true });
+route('/group/:id', () => import('./groups/group-info.js'), { tab: 'chats' });
+route('/profile', () => import('./profile/profile.js'), { tab: 'profile' });
+route('/profile/:id', () => import('./profile/profile.js'), { tab: 'profile' });
+route('/settings', () => import('./profile/settings.js'), { tab: 'profile' });
+route('/notifications', () => import('./notifications/notifications.js'), { tab: 'home' });
+route('/us', () => import('./us/us.js'), { tab: 'home' });
+route('/admin', () => import('./admin/admin.js'), { tab: 'profile' });
+// Future modules (for example voice/video calls) register their routes here.
+
+const $ = (id) => document.getElementById(id);
+let gateCleanup = null;
+let appStarted = false;
+let recovering = false;
+
+function showOnly(which) {
+  $('boot').hidden = true;
+  $('auth-root').hidden = which !== 'auth';
+  $('app').hidden = which !== 'app';
+}
+
+function showAuth(mode = 'login', extra) {
+  teardownApp();
+  showOnly('auth');
+  renderAuth($('auth-root'), mode, extra);
+}
+
+function teardownApp() {
+  gateCleanup?.(); gateCleanup = null;
+  if (appStarted) { stopRealtime(); stopRouter(); appStarted = false; }
+  state.me = null;
+}
+
+/** Loads my profile and shows the right part of the app. */
+async function enter() {
+  if (recovering) return;
+  let me;
+  try { me = await read('me'); }
+  catch (e) {
+    showAuth('login', { error: e.message });
+    return;
+  }
+  if (!me) {   // auth user without a profile (should not happen) → sign out cleanly
+    await sb.auth.signOut();
+    return showAuth('login', { error: 'Your account is not set up yet. Please try signing up again.' });
+  }
+  state.me = me;
+  rememberProfile(me);
+
+  if (me.status !== 'approved') {
+    teardownGateOnly();
+    showOnly('auth');
+    gateCleanup = await renderGate($('auth-root'), me, {
+      onApproved: () => { gateCleanup = null; enter(); },
+      onSignOut: signOut,
+    });
+    return;
+  }
+  startApp(me);
+}
+
+function teardownGateOnly() { gateCleanup?.(); gateCleanup = null; }
+
+async function startApp(me) {
+  teardownGateOnly();
+  showOnly('app');
+  mount($('tab-avatar'), avatar(me, 28));
+  if (!appStarted) {
+    appStarted = true;
+    if (/access_token|error_description|type=/.test(location.hash)) history.replaceState(null, '', location.pathname + '#/');
+    await startRealtime();
+    startRouter($('main'));
+  }
+  // Confetti the first time someone gets in after approval.
+  if (!me.welcomed_at) {
+    setTimeout(() => { confetti(); toast(`Welcome home, ${me.display_name}! 💖`, { type: 'ok', ms: 4500 }); }, 300);
+    rpc('mark_welcomed').catch(() => {});
+    me.welcomed_at = new Date().toISOString();
+  }
+  // Tidy up my own expired stories (frees storage).
+  setTimeout(async () => {
+    try { const paths = await rpc('take_my_expired_stories'); if (paths?.length) removeFiles(paths); } catch {}
+  }, 4000);
+}
+
+export async function signOut() {
+  teardownApp();
+  try { await sb.auth.signOut(); } catch {}
+  try { sessionStorage.clear(); } catch {}
+  showAuth('login', { notice: 'You are logged out. See you soon 💕' });
+}
+
+// If my status or role changes while I'm inside (e.g. removed, or made partner).
+on('me-changed', (row) => {
+  if (!state.me) return;
+  if (row.status !== 'approved') { enter(); return; }
+  Object.assign(state.me, { role: row.role, display_name: row.display_name, avatar_path: row.avatar_path, bio: row.bio });
+  rememberProfile(state.me);
+  mount($('tab-avatar'), avatar(state.me, 28));
+});
+
+// ---- Connectivity banner ---------------------------------------------------
+function updateOnline() { $('offline-banner').hidden = navigator.onLine; }
+addEventListener('online', () => { updateOnline(); toast('Back online ✨'); });
+addEventListener('offline', updateOnline);
+updateOnline();
+
+// ---- Service worker (offline app shell + photo cache) ------------------------
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker?.register('sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      nw?.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+          toast('A new version is ready.', { action: 'Refresh', onAction: () => nw.postMessage({ type: 'SKIP_WAITING' }), ms: 10000 });
+        }
+      });
+    });
+  }).catch((e) => console.warn('SW registration failed', e));
+  // When the new version takes over, reload once so all files match.
+  // (Not on the very first visit, when there was no old version.)
+  let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+}
+
+// ---- Auth events -------------------------------------------------------------
+// Supabase warns against awaiting other Supabase calls inside this callback,
+// so the real work is scheduled with setTimeout.
+const hashError = new URLSearchParams(location.hash.replace(/^#\/?/, '')).get('error_description');
+
+sb.auth.onAuthStateChange((event, session) => {
+  setTimeout(() => {
+    if (event === 'PASSWORD_RECOVERY') {
+      recovering = true;
+      teardownApp(); showOnly('auth');
+      renderAuth($('auth-root'), 'reset', {
+        onDone: () => { recovering = false; history.replaceState(null, '', location.pathname + '#/'); toast('Password changed 💖', { type: 'ok' }); enter(); },
+      });
+      return;
+    }
+    if (event === 'INITIAL_SESSION') {
+      if (session) enter();
+      else showAuth('login', hashError ? { error: hashError.replace(/\+/g, ' ') } : undefined);
+      if (hashError) history.replaceState(null, '', location.pathname + '#/');
+      return;
+    }
+    if (event === 'SIGNED_IN' && !state.me && !recovering) enter();
+    if (event === 'SIGNED_OUT' && state.me) showAuth('login');
+  }, 0);
+});

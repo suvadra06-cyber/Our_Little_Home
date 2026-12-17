@@ -1,0 +1,6 @@
+project_id = "wzrbiochvwimmvmwiilx"
+
+# Used only if you deploy with the Supabase CLI.
+# The database calls this function with its own secret header, not a user login.
+[functions.notify-owner]
+verify_jwt = false
