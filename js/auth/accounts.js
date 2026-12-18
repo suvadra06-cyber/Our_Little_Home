@@ -1,7 +1,8 @@
 // Switch account: accounts used on this device are kept here (like Instagram).
 // Each entry keeps that account's own session, so switching needs no password.
 // Sessions are already kept in this browser's storage by Supabase; this list just keeps one per account.
-// Switching or adding an account signs out *locally* only, so the other sessions stay valid.
+// Switching or adding an account never signs out: signing out (even "locally") ends that session on
+// the server, which is why you had to log in again. Instead the saved session is simply swapped in.
 import { sb } from '../core/supa.js';
 
 const KEY = 'orbi-accounts';
@@ -48,7 +49,7 @@ export async function switchTo(id) {
   const list = load();
   const a = list.find(x => x.id === id);
   if (!a?.refresh_token) return false;
-  await sb.auth.signOut({ scope: 'local' });
+  // setSession() replaces the stored session without ending the current one on the server.
   const { error } = await sb.auth.setSession({ access_token: a.access_token, refresh_token: a.refresh_token });
   if (error) {
     a.access_token = a.refresh_token = null; save(list);
@@ -64,13 +65,14 @@ export async function switchTo(id) {
 /** Opens the login screen to add another account (this one stays saved). */
 export async function addAccount() {
   await keepCurrent();
-  await sb.auth.signOut({ scope: 'local' });
+  // Forget the session on this page only (it stays valid and saved above), then show the login.
+  try { localStorage.removeItem('olh-auth'); } catch {}
   try { sessionStorage.clear(); sessionStorage.setItem('orbi-adding-account', '1'); } catch {}
   location.hash = '#/';
   location.reload();
 }
 
-/** Forgets an account on this device. */
+/** Forgets an account on this device (its saved session is dropped too). */
 export function forgetAccount(id) { save(load().filter(a => a.id !== id)); }
 /** When logging out for real: the account stays listed but needs its password next time. */
 export async function markLoggedOut() {

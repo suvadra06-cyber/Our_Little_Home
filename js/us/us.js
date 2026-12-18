@@ -1,10 +1,22 @@
 // "Us" — the couple space (owner + partner only; enforced by the database).
-// Days-together counter, a private shared album and a love-notes wall.
+// Days-together counter, shared memories (photos + notes), a private album and a love-notes wall.
 import { sb, q } from '../core/supa.js';
 import { state, isUsMember, getProfiles, cachedProfile } from '../core/store.js';
 import { h, icon, topbar, sheet, spinner, empty, errorBox, menu, confirmDialog, promptDialog, toast, toastError, timeAgo, busy } from '../core/ui.js';
 import { mediaImg, lightbox, pickFiles, uploadPhotos, removeFiles } from '../storage/media.js';
 import { floatHearts } from '../core/fx.js';
+import { US_MARK } from '../core/brand.js';
+
+/** A date from the database ('2026-12-18' or a full timestamp) as a local day, or null. */
+function dayOf(v) {
+  if (!v) return null;
+  const t = String(v);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(t);
+  if (Number.isNaN(+d)) return null;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const COLORS = ['pink', 'rose', 'lilac', 'peach', 'mint'];
 const COLOR_HEX = { pink: '#ffd3e6', rose: '#ffc0cf', lilac: '#e5d4ff', peach: '#ffe0c7', mint: '#cff3e3' };
@@ -27,21 +39,20 @@ export default async function render(root, params) {
   // ---------- hero: days together ----------
   const hero = h('section', { class: 'us-hero', 'aria-live': 'polite' });
   function drawHero() {
-    const hearts = h('div', { class: 'bg-hearts', 'aria-hidden': 'true' }, Array.from({ length: 8 }, (_, i) => {
-      const s = h('span', null, icon(i % 2 ? 'heartFill' : 'flower'));
-      s.style.left = `${8 + i * 12}%`; s.style.animationDelay = `${-i * 1.1}s`;
-      return s;
-    }));
+    const hearts = '';
     let main;
     if (space.together_since) {
-      const start = new Date(space.together_since + 'T00:00:00');
-      const days = Math.floor((Date.now() - start) / 86400000) + 1;
+      const start = dayOf(space.together_since) || new Date();
+      const today = dayOf(new Date().toISOString()) || new Date();
+      const days = Math.round((today - start) / 86400000) + 1;
       main = [h('div', { class: 'us-days' }, days > 0 ? days.toLocaleString() : '0'),
         h('div', { class: 'sub' }, days > 0 ? `day${days === 1 ? '' : 's'} together since ${start.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Counting down to our day'),
         milestone(days)];
     } else main = [h('p', { class: 'sub' }, 'Set the day your story began to start the counter.')];
-    hero.replaceChildren(hearts, h('h2', null, space.title || 'Us'), ...main,
-      h('button', { type: 'button', class: 'btn small', style: { marginTop: '14px', background: 'rgba(255,255,255,.22)', color: 'inherit', borderColor: 'rgba(255,255,255,.4)' }, onclick: editSpace }, icon('edit'), 'Edit'));
+    const mark = h('div', { class: 'us-mark-wrap' }); mark.innerHTML = US_MARK;        // static SVG
+    const people = h('div', { class: 'us-pair' }, ...(state.usPair || []).map(p => h('span', { class: 'us-av' }, p)));
+    hero.replaceChildren(hearts, mark, h('h2', { class: 'us-title' }, space.title || 'Us'), people, ...main,
+      h('button', { type: 'button', class: 'us-edit', onclick: editSpace }, icon('edit'), 'Edit'));
   }
   function milestone(days) {
     const next = [100, 365, 500, 730, 1000, 1095, 1461, 1826, 2000, 2500, 3000, 3650, 5000].find(m => m > days);
@@ -51,7 +62,7 @@ export default async function render(root, params) {
   function editSpace() {
     sheet((close) => {
       const title = h('input', { class: 'input', id: 'us-title', maxLength: 40, value: space.title || 'Us' });
-      const date = h('input', { class: 'input', id: 'us-date', type: 'date', value: space.together_since || '', max: new Date().toISOString().slice(0, 10) });
+      const date = h('input', { class: 'input', id: 'us-date', type: 'date', value: dayOf(space.together_since) ? isoDay(dayOf(space.together_since)) : '', max: isoDay(new Date()) });
       const save = h('button', { type: 'submit', class: 'btn primary block' }, 'Save');
       return h('form', { class: 'sheet-body', onsubmit: (e) => { e.preventDefault(); busy(save, async () => {
         const t = title.value.trim() || 'Us';
@@ -67,16 +78,94 @@ export default async function render(root, params) {
   drawHero();
 
   // ---------- tabs ----------
-  const tabAlbum = h('button', { type: 'button', role: 'tab', 'aria-selected': 'true', id: 'tab-album', 'aria-controls': 'panel-us' }, 'Album');
-  const tabNotes = h('button', { type: 'button', role: 'tab', 'aria-selected': 'false', id: 'tab-notes', 'aria-controls': 'panel-us' }, 'Love notes');
+  const TABS = [['memories', 'Memories', 'memories'], ['album', 'Album', 'image'], ['notes', 'Love notes', 'heart']];
   const panel = h('div', { id: 'panel-us', role: 'tabpanel' });
+  const tabBtns = TABS.map(([k, l, ic]) => h('button', { type: 'button', role: 'tab', 'aria-selected': 'false', id: `tab-${k}`, 'aria-controls': 'panel-us', onclick: () => select(k) }, icon(ic), h('span', null, l)));
   const select = (which) => {
-    tabAlbum.setAttribute('aria-selected', String(which === 'album'));
-    tabNotes.setAttribute('aria-selected', String(which === 'notes'));
-    which === 'album' ? album() : notes();
+    tabBtns.forEach(b => b.setAttribute('aria-selected', String(b.id === `tab-${which}`)));
+    ({ memories, album, notes })[which]();
   };
-  tabAlbum.onclick = () => select('album'); tabNotes.onclick = () => select('notes');
-  body.replaceChildren(hero, h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Us space' }, tabAlbum, tabNotes), panel);
+  body.replaceChildren(hero, h('div', { class: 'tabs us-tabs', role: 'tablist', 'aria-label': 'Us space' }, tabBtns), panel);
+
+  // ---------- shared memories: a timeline of moments with photos and a note ----------
+  async function memories() {
+    panel.replaceChildren(spinner());
+    const addBtn = h('button', { type: 'button', class: 'btn soft small', onclick: () => editMemory(null) }, icon('plus'), 'New memory');
+    try {
+      const rows = await q(() => sb.from('us_memories').select('*').order('happened_on', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(200), { retry: true });
+      await getProfiles(rows.map(r => r.created_by)).catch(() => {});
+      const head = h('div', { class: 'section row between' }, h('span', { class: 'muted' }, rows.length ? `${rows.length} ${rows.length === 1 ? 'memory' : 'memories'}` : 'Our story, one moment at a time'), addBtn);
+      if (!rows.length) { panel.replaceChildren(head, empty('memories', 'Start your story', 'Save a moment: a few photos, a date and a note about it. Only the two of you can see it.')); return; }
+      let lastYear = null;
+      panel.replaceChildren(head, h('div', { class: 'mem-timeline' }, rows.flatMap(m => {
+        const d = dayOf(m.happened_on) || dayOf(m.created_at) || new Date();
+        const yr = d.getFullYear();
+        const sep = yr !== lastYear ? h('div', { class: 'mem-year' }, String(yr)) : null;
+        lastYear = yr;
+        const photos = (m.photos || []).slice(0, 4);
+        const card = h('article', { class: 'mem-card' },
+          h('span', { class: 'mem-dot', 'aria-hidden': 'true' }),
+          h('div', { class: 'mem-date' }, d.toLocaleDateString(undefined, { day: 'numeric', month: 'long' })),
+          h('h3', null, m.title),
+          photos.length ? h('div', { class: `mem-photos n${photos.length}` }, photos.map((ph, i) => {
+            const b = h('button', { type: 'button', class: 'mem-ph', 'aria-label': `Photo ${i + 1}` }, mediaImg({ path: ph.path, thumb: ph.thumb_path, blur: ph.blur, preferThumb: true, alt: '' }));
+            b.onclick = () => lightbox(ph, m.title);
+            if (i === 3 && m.photos.length > 4) b.append(h('span', { class: 'mem-more' }, `+${m.photos.length - 4}`));
+            return b;
+          })) : null,
+          m.note ? h('p', { class: 'mem-note' }, m.note) : null,
+          h('div', { class: 'mem-meta' }, h('span', null, `added by ${cachedProfile(m.created_by)?.display_name || 'you'}`),
+            h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Memory options', onclick: (e) => menu([
+              { label: 'Edit', icon: 'edit', onClick: () => editMemory(m) },
+              { label: 'Delete', icon: 'trash', danger: true, onClick: async () => {
+                if (!(await confirmDialog('Delete this memory?', { ok: 'Delete', danger: true, detail: 'Its photos are deleted too.' }))) return;
+                try { await q(() => sb.from('us_memories').delete().eq('id', m.id)); removeFiles((m.photos || []).flatMap(p => [p.path, p.thumb_path])); memories(); } catch (er) { toastError(er); }
+              } }], { anchor: e.currentTarget }) }, icon('more'))));
+        return [sep, card];
+      }).filter(Boolean)));
+    } catch (e) { panel.replaceChildren(errorBox(e, memories)); }
+  }
+
+  function editMemory(m) {
+    let photos = [...(m?.photos || [])];
+    const added = [];
+    sheet((close) => {
+      const title = h('input', { class: 'input', id: 'mem-title', maxLength: 80, value: m?.title || '', placeholder: 'Our first rainy walk', required: true });
+      const date = h('input', { class: 'input', id: 'mem-date', type: 'date', value: isoDay(dayOf(m?.happened_on) || new Date()) });
+      const note = h('textarea', { class: 'input', id: 'mem-note', rows: 4, maxLength: 4000, value: m?.note || '', placeholder: 'What happened, how it felt…' });
+      const strip = h('div', { class: 'mem-edit-strip' });
+      const drawStrip = () => strip.replaceChildren(...photos.map((p, i) => h('div', { class: 'mem-edit-ph' },
+        mediaImg({ path: p.thumb_path || p.path, blur: p.blur, preferThumb: true, alt: '' }),
+        h('button', { type: 'button', class: 'rm', 'aria-label': 'Remove photo', onclick: () => { photos.splice(i, 1); drawStrip(); } }, icon('close')))),
+        photos.length < 10 ? h('button', { type: 'button', class: 'strip-add', 'aria-label': 'Add photos', onclick: addPhotos }, icon('plus')) : '');
+      const prog = h('p', { class: 'hint', 'aria-live': 'polite' });
+      async function addPhotos() {
+        const files = (await pickFiles({ multiple: true })).slice(0, 10 - photos.length);
+        if (!files.length) return;
+        try {
+          const up = await uploadPhotos(files, `us/${state.me.id}`, (f, t) => { prog.textContent = t; });
+          up.forEach(u => { const p = { path: u.path, thumb_path: u.thumb_path, blur: u.blur, w: u.width, h: u.height }; photos.push(p); added.push(p); });
+          prog.textContent = ''; drawStrip();
+        } catch (e) { prog.textContent = ''; toastError(e); }
+      }
+      drawStrip();
+      const save = h('button', { type: 'submit', class: 'btn primary block' }, m ? 'Save' : 'Save memory');
+      return h('form', { class: 'sheet-body', onsubmit: (e) => { e.preventDefault(); if (!title.value.trim()) return title.focus(); busy(save, async () => {
+        const row = { title: title.value.trim(), note: note.value.trim(), happened_on: date.value || null, photos };
+        if (m) await q(() => sb.from('us_memories').update(row).eq('id', m.id));
+        else await q(() => sb.from('us_memories').insert(row));
+        const removed = (m?.photos || []).filter(p => !photos.some(x => x.path === p.path));
+        if (removed.length) removeFiles(removed.flatMap(p => [p.path, p.thumb_path]));
+        added.length = 0;
+        close(); toast('Memory saved', { type: 'ok' }); memories();
+      }); } },
+        h('div', { class: 'field' }, h('label', { for: 'mem-title' }, 'Title'), title),
+        h('div', { class: 'field' }, h('label', { for: 'mem-date' }, 'When'), date),
+        h('div', { class: 'field' }, h('span', { class: 'label' }, 'Photos'), strip, prog),
+        h('div', { class: 'field' }, h('label', { for: 'mem-note' }, 'Note'), note),
+        save);
+    }, { title: m ? 'Edit memory' : 'New memory', wide: true, onClose: () => { if (added.length) removeFiles(added.flatMap(p => [p.path, p.thumb_path])); } });
+  }
 
   // ---------- album ----------
   async function album() {
@@ -168,5 +257,12 @@ export default async function render(root, params) {
     drawNotes();
   }
 
-  select(params?.tab === 'notes' ? 'notes' : 'album');
+  // the two of us, for the hero
+  try {
+    const pair = await q(() => sb.from('profiles').select('id,display_name,avatar_path').in('role', ['owner', 'partner']));
+    const { avatar } = await import('../storage/media.js');
+    state.usPair = pair.map(p => avatar(p, 46));
+    drawHero();
+  } catch {}
+  select(['notes', 'album', 'memories'].includes(params?.tab) ? params.tab : 'memories');
 }

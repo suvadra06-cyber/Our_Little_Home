@@ -1,5 +1,5 @@
 // Home feed: stories at the top, posts newest first, more load as you scroll.
-import { read, rpc } from '../core/supa.js';
+import { sb, q, read, rpc } from '../core/supa.js';
 import { state, on, isUsMember } from '../core/store.js';
 import { h, icon, topbar, spinner, empty, errorBox, menu, busy, toast } from '../core/ui.js';
 import { avatar, mediaImg } from '../storage/media.js';
@@ -10,6 +10,7 @@ import { go } from '../core/router.js';
 import { setPendingFiles } from './compose.js';
 import { postCard } from './post-card.js';
 import { storiesTray, storyFromFile } from '../stories/stories.js';
+import { pullToRefresh } from '../core/pull.js';
 
 const PAGE = 8;
 // Kept between visits so going "back" to the feed is instant.
@@ -37,7 +38,7 @@ export default async function render(root) {
     const file = await takePhoto();
     if (!file) return;
     menu([
-      { label: 'Share as a post', icon: 'plus', onClick: () => { setPendingFiles([file]); go('/new'); } },
+      { label: 'Share as a post', icon: 'plus', onClick: () => { setPendingFiles([file]); go('/new/photos'); } },
       { label: 'Add to your story', icon: 'sticker', onClick: () => storyFromFile(file, () => tray.reload()) },
     ], { anchor: camBtn, title: 'Share photo' });
   };
@@ -65,7 +66,7 @@ export default async function render(root) {
   function showEmpty() {
     status.replaceChildren(empty('image', 'Your feed is quiet', 'Share a photo, or find people to follow in Explore.',
       h('div', { class: 'row', style: { justifyContent: 'center' } },
-        h('a', { class: 'btn primary', href: '#/new' }, 'Add a post'),
+        h('a', { class: 'btn primary', href: '#/new/photos' }, 'Add a post'),
         h('a', { class: 'btn soft', href: '#/explore' }, 'Explore'))));
   }
 
@@ -106,8 +107,28 @@ export default async function render(root) {
 
   function reload() {
     invalidateFeed(); list.replaceChildren(); window.scrollTo({ top: 0, behavior: 'smooth' });
-    tray.reload(); loadMore();
+    root.querySelector('.new-posts-pill')?.remove();
+    return Promise.all([tray.reload(), loadMore(), drawAnnouncement()]);
   }
+  // Pull down at the top of the feed to refresh (phones).
+  const offPull = pullToRefresh(root.querySelector('.home-main'), reload);
+
+  // Announcement from the admins, until it ends or you close it.
+  const annBox = h('div');
+  banners.before(annBox);
+  async function drawAnnouncement() {
+    try {
+      const rows = await q(() => sb.from('announcements').select('id,title,body,ends_at').order('created_at', { ascending: false }).limit(3));
+      const a = rows?.find(r => !r.ends_at || new Date(r.ends_at) > Date.now());
+      const closed = (() => { try { return localStorage.getItem('orbi-ann-closed'); } catch { return null; } })();
+      if (!a || closed === a.id) { annBox.replaceChildren(); return; }
+      annBox.replaceChildren(h('div', { class: 'announce', role: 'note' },
+        h('span', { class: 'an-ic', 'aria-hidden': 'true' }, icon('bell')),
+        h('div', { class: 'grow' }, h('b', null, a.title), a.body ? h('p', null, a.body) : null),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close announcement', onclick: () => { try { localStorage.setItem('orbi-ann-closed', a.id); } catch {} annBox.replaceChildren(); } }, icon('close'))));
+    } catch { /* not important */ }
+  }
+  drawAnnouncement();
 
   // Tapping Home while on Home scrolls up and refreshes.
   const homeTab = document.querySelector('.tabbar a[data-tab="home"]');
@@ -130,7 +151,7 @@ export default async function render(root) {
   const offUnread = on('unread', setBell);
   const poll = setInterval(() => document.visibilityState === 'visible' && checkNew(), 120_000);
 
-  return () => { io.disconnect(); offUnread(); clearInterval(poll); tray.destroy(); homeTab?.removeEventListener('click', onHomeTap); };
+  return () => { io.disconnect(); offUnread(); clearInterval(poll); tray.destroy(); offPull(); homeTab?.removeEventListener('click', onHomeTap); };
 }
 
 function caughtUp() {

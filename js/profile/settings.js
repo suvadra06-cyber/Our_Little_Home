@@ -12,6 +12,8 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installProm
 
 const SECTIONS = {
   edit: ['Edit profile', editProfile],
+  saved: ['Saved', (b) => postsPage(b, 'saved')],
+  archive: ['Archive', (b) => postsPage(b, 'archive')],
   privacy: ['Account privacy', privacyPage],
   'close-friends': ['Close friends', closeFriendsPage],
   blocked: ['Blocked', (b) => relationPage(b, 'block')],
@@ -52,7 +54,9 @@ export default async function render(root, params = {}) {
     h('a', { class: 'settings-me', href: '#/settings/edit' }, avatar(me, 52), h('div', { class: 'grow' }, h('b', null, me.display_name), h('div', { class: 'muted small' }, 'Edit profile, photo, birthday')), icon('chevron', 'chev')),
     ...group('Your account',
       row('swap', 'Switch account', { onclick: switchAccountSheet }),
-      row('activity', 'Your activity', { href: '#/activity' })),
+      row('activity', 'Your activity', { href: '#/activity' }),
+      row('bookmark', 'Saved', { href: '#/settings/saved' }),
+      row('archive', 'Archive', { href: '#/settings/archive' })),
     ...group('How you use ' + brand().name,
       row('bell', 'Notifications', { href: '#/settings/notifications' }),
       row('palette', 'Switch appearance', { href: '#/settings/appearance', value: themeLabel })),
@@ -74,11 +78,12 @@ export default async function render(root, params = {}) {
       installRow),
     ...group('More',
       isUsMember() ? row('flower', 'Us space', { href: '#/us' }) : null,
-      me.is_admin ? row('shield', 'Admin panel', { href: '#/admin' }) : null,
+      me.is_admin || me.is_moderator ? row('shield', me.is_admin ? 'Admin panel' : 'Moderation', { href: '#/admin' }) : null,
       row('album', 'Shared albums', { href: '#/albums' }),
       row('help', 'Help', { href: '#/settings/help' })),
     ...group('Login',
       row('userPlus', 'Add account', { onclick: addAccount }),
+      savedAccounts().length > 1 ? row('trash', 'Remove an account from this device', { onclick: manageAccounts }) : null,
       row('logout', `Log out ${me.display_name}`, { danger: true, onclick: async () => { const { signOut } = await import('../app.js'); signOut(); } })),
     footer());
 }
@@ -190,11 +195,11 @@ async function closeFriendsPage(body) {
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Search', 'aria-label': 'Search people' });
   const list = h('div', { role: 'list' }, spinner());
   body.append(h('div', { class: 'section', style: { paddingTop: 0 } }, search), list);
-  const [people, rels] = await Promise.all([
-    q(() => sb.from('profiles').select('id,display_name,avatar_path').eq('status', 'approved').neq('id', state.me.id).order('display_name').limit(300), { retry: true }),
-    q(() => sb.from('user_relations').select('target_id').eq('owner_id', state.me.id).eq('kind', 'close_friend'), { retry: true }),
-  ]);
-  const cf = new Set(rels.map(r => r.target_id));
+  // Only people you follow can be close friends (like Instagram).
+  const { read } = await import('../core/supa.js');
+  const people = await read('my_following');
+  const cf = new Set(people.filter(p => p.is_close_friend).map(p => p.id));
+  if (!people.length) { list.replaceChildren(empty('star', 'Follow people first', 'Close friends are chosen from the people you follow.', h('a', { class: 'btn primary', href: '#/explore' }, 'Find people'))); return; }
   const draw = () => {
     const t = search.value.trim().toLowerCase();
     const rows = people.filter(p => !t || p.display_name.toLowerCase().includes(t)).sort((a, b) => (cf.has(b.id) - cf.has(a.id)));
@@ -333,32 +338,77 @@ async function appearancePage(body) {
 }
 
 async function notificationsPage(body) {
-  const { pushSupported, pushState, enablePush, disablePush } = await import('../notifications/push.js');
+  const { pushSupported, pushState, enablePush, disablePush, isIOS, isStandalone } = await import('../notifications/push.js');
   const s = await getSettings();
   const box = h('div', { class: 'section' });
   body.append(box);
+  const TYPES = [['messages', 'Messages', 'message'], ['likes', 'Likes and story reactions', 'heart'], ['comments', 'Comments and replies', 'comment'],
+    ['follows', 'New followers and requests', 'userPlus'], ['tags', 'Tags and mentions', 'tag'], ['stories', 'Story replies and answers', 'sticker'],
+    ['suggestions', 'People you may know', 'sprout']];
   async function draw() {
     const st = await pushState();
-    const types = [['messages', 'Messages'], ['likes', 'Likes'], ['comments', 'Comments'], ['follows', 'New followers and requests'], ['tags', 'Tags']];
-    const main = h('button', { type: 'button', class: `btn ${st === 'on' ? 'soft' : 'primary'}` }, st === 'on' ? 'Turn off on this device' : 'Turn on notifications');
-    main.onclick = () => busy(main, async () => { if (st === 'on') await disablePush(); else await enablePush(); draw(); });
+    const push = { enabled: true, ...(s.push || {}) };
+    const master = toggle('push-enabled', h('span', null, h('b', null, 'Push notifications'), h('small', { class: 'muted', style: { display: 'block' } }, 'For all your devices')), null, push.enabled !== false, async (v) => {
+      s.push = { ...push, enabled: v };
+      try { await saveSettings({ push: s.push }); } catch (e) { toastError(e); }
+      draw();
+    });
+    const device = h('button', { type: 'button', class: `btn small ${st === 'on' ? 'soft' : 'primary'}` }, st === 'on' ? 'Turn off on this device' : 'Turn on for this device');
+    device.onclick = () => busy(device, async () => { if (st === 'on') await disablePush(); else await enablePush(); toast(st === 'on' ? 'Off on this device' : 'Notifications are on', { type: 'ok' }); draw(); });
+    const iosHint = isIOS() && !isStandalone()
+      ? h('div', { class: 'ios-hint' }, icon('download'), h('div', null, h('b', null, 'On iPhone or iPad'),
+          h('p', null, 'Push works in the app installed on your Home Screen (iOS 16.4 or newer): tap Share ', h('span', { class: 'kbd' }, '⬆︎'), ' → ', h('b', null, 'Add to Home Screen'), ', open Orbi from there, then turn notifications on here.')))
+      : null;
+    const deviceText = !pushSupported() ? (isIOS() ? 'Add the app to your Home Screen first (see below).' : 'This browser can’t receive push notifications.')
+      : st === 'blocked' ? 'Notifications are blocked for this site. Allow them in your browser’s site settings, then try again.'
+      : st === 'on' ? 'This device gets notifications, even when the app is closed.'
+      : st === 'not-configured' ? 'Push isn’t set up on the server yet.' : 'This device doesn’t get notifications yet.';
     mount(box,
       h('div', { class: 'push-card' }, h('span', { class: 'banner-ic' }, icon('bell')),
-        h('div', { class: 'grow' }, h('b', null, 'Push notifications'),
-          h('p', { class: 'hint', style: { margin: '2px 0 0' } },
-            !pushSupported() ? 'This browser can’t receive push notifications. On iPhone, add the app to your Home Screen first (Share → Add to Home Screen), then open it from there.'
-              : st === 'blocked' ? 'Notifications are blocked for this site. Allow them in your browser’s site settings, then try again.'
-              : st === 'on' ? 'On for this device — even when the app is closed.' : st === 'not-configured' ? 'Push isn’t set up on the server yet (see README: Push notifications).'
-              : 'Get notified even when the app is closed.')),
-        pushSupported() && st !== 'not-configured' ? main : null),
+        h('div', { class: 'grow' }, master)),
+      h('div', { class: 'push-device', hidden: push.enabled === false },
+        h('p', { class: 'hint', style: { margin: 0 } }, deviceText),
+        pushSupported() && st !== 'not-configured' && st !== 'blocked' ? device : null),
+      iosHint,
       h('h3', { class: 'section-title', style: { margin: '18px 0 6px' } }, 'Notify me about'),
-      ...types.map(([k, l]) => toggle(`push-${k}`, l, null, s.push?.[k] !== false, async (v) => {
-        const push = { ...(s.push || {}), [k]: v }; s.push = push;
-        try { await saveSettings({ push }); } catch (e) { toastError(e); }
-      })),
-      h('p', { class: 'hint' }, 'These choices apply to all your devices.'));
+      h('div', { class: `push-types ${push.enabled === false ? 'off' : ''}` },
+        ...TYPES.map(([k, l, ic]) => toggle(`push-${k}`, h('span', { class: 'row', style: { gap: '10px' } }, icon(ic, 'pt-ic'), l), null, push[k] !== false, async (v) => {
+          s.push = { ...push, [k]: v };
+          try { await saveSettings({ push: s.push }); } catch (e) { toastError(e); }
+        }))),
+      h('p', { class: 'hint' }, 'Your notifications page always shows everything. These switches only decide what pops up on your devices.'));
   }
   draw();
+}
+
+// ---- Saved / Archive (moved here from the profile) -------------------------------------------
+async function postsPage(body, mode) {
+  const { read } = await import('../core/supa.js');
+  const { tile } = await import('./profile.js');
+  const grid = h('div', { class: 'grid' });
+  const status = h('div', null, spinner());
+  body.append(h('p', { class: 'hint section', style: { paddingBottom: 0 } }, mode === 'saved'
+    ? 'Only you can see what you save.' : 'Archived posts are hidden from everyone else. Open one and use the menu to show it on your profile again.'), grid, status);
+  const PAGE = 30;
+  let last = null, done = false, loading = false;
+  const sentinel = h('div', { class: 'sentinel' });
+  body.append(sentinel);
+  async function more() {
+    if (done || loading) return; loading = true;
+    try {
+      const page = await read('feed', { p_limit: PAGE, p_before: last?.created_at ?? null, p_before_id: last?.id ?? null, p_mode: mode, p_author: mode === 'archive' ? state.me.id : null });
+      page.forEach(p => grid.append(tile(p)));
+      last = page[page.length - 1] || last;
+      if (page.length < PAGE) done = true;
+      status.replaceChildren(!grid.children.length ? (mode === 'saved'
+        ? empty('bookmark', 'Nothing saved yet', 'Tap the bookmark under any post to save it.')
+        : empty('archive', 'Archive is empty', 'Posts you archive are kept here.')) : '');
+    } catch (e) { status.replaceChildren(errorBox(e, () => { loading = false; more(); })); }
+    finally { loading = false; }
+  }
+  const io = new IntersectionObserver((es) => es[0].isIntersecting && more(), { rootMargin: '600px' });
+  io.observe(sentinel);
+  more();
 }
 
 async function helpPage(body) {

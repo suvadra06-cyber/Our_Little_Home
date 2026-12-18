@@ -2,11 +2,29 @@
 //   • emoji stickers, text (4 fonts, 7 colours, optional background), time/date sticker
 //   • drag to move; pinch with two fingers to resize + rotate;
 //     with a mouse: drag, the round corner handle (resize + rotate) or the wheel (shift = rotate)
-// The stickers are drawn into the photo itself, so viewers see exactly what you made.
-// editStory(file) → Promise<{ file, caption } | null>
-import { h, icon, iconBtn } from '../core/ui.js';
+//   • interactive stickers (poll, questions, quiz, emoji slider, countdown, mention, location)
+//   • drawing pen and photo filters
+// Text, emoji, clock, drawings and filters are painted into the photo, so viewers see exactly
+// what you made. Interactive stickers are saved next to it (stories.stickers) so they can be tapped.
+// editStory(file) → Promise<{ file, caption, stickers } | null>
+import { h, icon, iconBtn, toast } from '../core/ui.js';
 import { animate, popIn } from '../core/anim.js';
 import { openEmojiPicker } from '../core/emoji-picker.js';
+import { INTERACTIVE, STICKER_TILES, stickerFace, stickerForm } from './story-stickers.js';
+
+// Photo filters: CSS for the preview, the same CSS for the canvas (ctx.filter), and a colour
+// matrix for browsers whose canvas has no filter support.
+export const FILTERS = [
+  { id: 'normal', label: 'Normal', css: 'none' },
+  { id: 'warm', label: 'Warm', css: 'sepia(.22) saturate(1.25) brightness(1.03)' },
+  { id: 'cool', label: 'Cool', css: 'hue-rotate(-12deg) saturate(1.1) brightness(1.04)' },
+  { id: 'vivid', label: 'Vivid', css: 'saturate(1.55) contrast(1.06)' },
+  { id: 'fade', label: 'Fade', css: 'contrast(.88) brightness(1.08) saturate(.8)' },
+  { id: 'mono', label: 'Mono', css: 'grayscale(1) contrast(1.12)' },
+  { id: 'dream', label: 'Dream', css: 'brightness(1.07) saturate(1.3) hue-rotate(10deg)' },
+  { id: 'noir', label: 'Noir', css: 'grayscale(1) contrast(1.45) brightness(.92)' },
+];
+const PEN_COLORS = ['#ffffff', '#1d1020', '#ff4f8b', '#ffd166', '#5ad1a5', '#4ea8ff', '#9b6bff'];
 
 const FONTS = [
   { id: 'classic', label: 'Classic', css: '600 1em Georgia, "Times New Roman", serif' },
@@ -15,7 +33,7 @@ const FONTS = [
   { id: 'type', label: 'Typewriter', css: '600 0.95em "Courier New", Courier, monospace' },
 ];
 const COLORS = ['#ffffff', '#1d1020', '#ff6fa5', '#f0507f', '#9b6bff', '#ffd166', '#5ad1a5'];
-const SIZE = { emoji: 0.16, text: 0.075, time: 0.07 };      // font size as a share of the story width
+const SIZE = { emoji: 0.16, text: 0.075, time: 0.07, interactive: 0.042 };      // font size as a share of the story width
 const OUT_W = 1080, OUT_H = 1920;
 const emOf = (css) => parseFloat(css.match(/(\d*\.?\d+)em/)?.[1] || '1');   // e.g. Script is 1.15em
 
@@ -24,6 +42,8 @@ export function editStory(file) {
     const url = URL.createObjectURL(file);
     const stickers = [];
     let selected = null, seq = 0, done = false;
+    let filter = 'normal';
+    const strokes = [];              // { color, width, pts: [[x, y], …] } in fractions of the stage
     const prevFocus = document.activeElement;
 
     const bg = h('img', { class: 'se-bg', src: url, alt: 'Your story photo' });
@@ -31,14 +51,17 @@ export function editStory(file) {
     const caption = h('input', { class: 'input', maxLength: 200, placeholder: 'Add a caption…', 'aria-label': 'Story caption' });
     const share = h('button', { type: 'button', class: 'btn primary' }, 'Share');
     const tool = (name, label, fn) => h('button', { type: 'button', class: 'se-tool', 'aria-label': label, title: label, onclick: fn }, icon(name));
-    const emojiTool = tool('smile', 'Add emoji sticker', () => openEmojiPicker(emojiTool, (e) => add({ type: 'emoji', text: e })));
+    const stickerTool = tool('sticker', 'Stickers', () => stickerTray());
+    const drawTool = tool('edit', 'Draw', () => drawMode(true));
+    const filterTool = tool('palette', 'Filters', () => filterBar());
     const top = h('div', { class: 'se-top' },
       iconBtn('close', 'Cancel', () => finish(null)),
       h('span', { class: 'grow' }),
       tool('text', 'Add text', () => textPanel()),
-      emojiTool,
-      tool('clock', 'Add time & date sticker', () => add({ type: 'time', mode: 0 })));
-    const stage = h('div', { class: 'se-stage' }, bg, layer, top, h('div', { class: 'se-bottom' }, caption, share));
+      stickerTool, drawTool, filterTool);
+    const ink = h('canvas', { class: 'se-ink', 'aria-hidden': 'true' });
+    const bottom = h('div', { class: 'se-bottom' }, caption, share);
+    const stage = h('div', { class: 'se-stage' }, bg, ink, layer, top, bottom);
     const root = h('div', { class: 'story-editor', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Story editor' }, stage);
     document.body.append(root);
     animate(root, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
@@ -55,8 +78,9 @@ export function editStory(file) {
     function add(s) {
       const st = { id: ++seq, x: 0.5, y: [0.3, 0.5, 0.7, 0.4, 0.6][stickers.length % 5], scale: 1, rot: 0,   // new stickers don't pile up
        font: 'bold', color: '#ffffff', bg: false, ...s };
+      if (INTERACTIVE.has(st.type) && !st.sid) st.sid = `s${Date.now().toString(36)}${seq}`;
       stickers.push(st);
-      st.el = h('div', { class: 'sticker', tabindex: '0', role: 'img', 'aria-label': st.type === 'emoji' ? `Sticker ${st.text}` : 'Text sticker' });
+      st.el = h('div', { class: `sticker ${INTERACTIVE.has(st.type) ? 'interactive' : ''}`, tabindex: '0', role: 'img', 'aria-label': st.type === 'emoji' ? `Sticker ${st.text}` : `${st.type} sticker` });
       layer.append(st.el);
       bind(st);
       draw(st);
@@ -72,8 +96,17 @@ export function editStory(file) {
     }
 
     function draw(st) {
-      const fs = SIZE[st.type] * W();
       const el = st.el;
+      if (INTERACTIVE.has(st.type)) {
+        el.replaceChildren(stickerFace({ ...st.data, type: st.type, id: st.sid }, 'edit'),
+          h('button', { type: 'button', class: 'del', 'aria-label': 'Remove sticker', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); remove(st); } }, '×'),
+          h('span', { class: 'handle', 'aria-hidden': 'true', dataset: { handle: '1' } }, '⤡'));
+        el.style.fontSize = `${SIZE.interactive * W()}px`;
+        el.style.padding = '0'; el.style.background = 'none';
+        place(st);
+        return;
+      }
+      const fs = SIZE[st.type] * W();
       el.replaceChildren(content(st),
         h('button', { type: 'button', class: 'del', 'aria-label': 'Remove sticker', onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); remove(st); } }, '×'),
         h('span', { class: 'handle', 'aria-hidden': 'true', dataset: { handle: '1' } }, '⤡'));
@@ -155,6 +188,7 @@ export function editStory(file) {
           lastTap = 0;
           if (st.type === 'text') textPanel(st);
           if (st.type === 'time') { st.mode = (st.mode + 1) % 3; draw(st); }
+          if (INTERACTIVE.has(st.type) && st.type !== 'mention') stickerForm(stage, st.type, st.data).then((d) => { if (d) { st.data = d; draw(st); } });
         } else lastTap = Date.now();
       };
       st.el.addEventListener('pointerup', up);
@@ -176,7 +210,7 @@ export function editStory(file) {
     // Two fingers that start on the photo (not on a sticker) also pinch the selected sticker.
     const stagePts = new Map(); let stageStart = null;
     stage.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.sticker, .se-top, .se-bottom, .se-text-panel')) return;
+      if (drawing || e.target.closest('.sticker, .se-top, .se-bottom, .se-text-panel, .se-pen, .se-filters')) return;
       stagePts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (stagePts.size === 1) { select(null); stageStart = null; }
       if (stagePts.size === 2 && selected) stageStart = { scale: selected.scale, rot: selected.rot, pts: [...stagePts.values()].map(p => ({ ...p })) };
@@ -193,6 +227,86 @@ export function editStory(file) {
     const stageUp = (e) => { stagePts.delete(e.pointerId); if (stagePts.size < 2) stageStart = null; };
     stage.addEventListener('pointerup', stageUp);
     stage.addEventListener('pointercancel', stageUp);
+
+    // ---------- sticker tray ----------
+    function stickerTray() {
+      closePanels();
+      const tray = h('div', { class: 'se-text-panel se-tray', role: 'dialog', 'aria-label': 'Stickers' },
+        h('div', { class: 'row between' }, h('b', null, 'Stickers'), h('button', { type: 'button', class: 'btn small', onclick: () => tray.remove() }, 'Close')),
+        h('div', { class: 'se-tiles' }, STICKER_TILES.map(t => h('button', { type: 'button', class: `se-tile t-${t.type}`, onclick: async (e) => {
+          if (t.type === 'emoji') { tray.remove(); openEmojiPicker(stickerTool, (em) => add({ type: 'emoji', text: em })); return; }
+          tray.remove();
+          if (t.type === 'time') { add({ type: 'time', mode: 0 }); return; }
+          if (stickers.some(x => x.type === t.type) && ['poll', 'quiz', 'question', 'slider', 'countdown'].includes(t.type)) { toast('One of each kind per story.'); return; }
+          const data = await stickerForm(stage, t.type);
+          if (data) add({ type: t.type, data });
+          e.preventDefault();
+        } }, h('span', { class: 'se-tile-ic' }, icon(t.icon)), h('span', null, t.label)))));
+      stage.append(tray);
+      popIn(tray, { from: 'translateY(12px)', duration: 180 });
+    }
+    const closePanels = () => stage.querySelectorAll('.se-text-panel, .se-filters, .se-pen').forEach(x => x.remove());
+
+    // ---------- drawing pen ----------
+    let drawing = false;
+    function sizeInk() {
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      ink.width = Math.round(W() * dpr); ink.height = Math.round(H() * dpr);
+      paintInk();
+    }
+    function paintInk(ctx = ink.getContext('2d'), w = ink.width, hh = ink.height) {
+      ctx.clearRect(0, 0, w, hh);
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const s of strokes) {
+        ctx.strokeStyle = s.color; ctx.lineWidth = s.width * w;
+        ctx.beginPath();
+        s.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, y * hh) : ctx.moveTo(x * w, y * hh)));
+        if (s.pts.length === 1) ctx.lineTo(s.pts[0][0] * w + 0.1, s.pts[0][1] * hh);
+        ctx.stroke();
+      }
+    }
+    function drawMode(on) {
+      closePanels();
+      drawing = on;
+      root.classList.toggle('drawing', on);
+      if (!on) return;
+      let color = '#ffffff', width = 0.012;
+      const undo = h('button', { type: 'button', class: 'btn small', onclick: () => { strokes.pop(); paintInk(); } }, icon('undo'), 'Undo');
+      const sizes = h('input', { type: 'range', min: '0.004', max: '0.04', step: '0.002', value: String(width), 'aria-label': 'Pen size', oninput: (e) => { width = Number(e.target.value); } });
+      const colors = h('div', { class: 'se-colors', role: 'group', 'aria-label': 'Pen colour' }, PEN_COLORS.map(c => h('button', { type: 'button', dataset: { c }, 'aria-pressed': String(c === color), style: { background: c }, 'aria-label': `Colour ${c}`,
+        onclick: () => { color = c; colors.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.c === c))); } })));
+      const pen = h('div', { class: 'se-pen' }, h('div', { class: 'row between' }, undo, h('b', null, 'Draw'), h('button', { type: 'button', class: 'btn small primary', onclick: () => drawMode(false) }, 'Done')), colors, sizes);
+      stage.append(pen);
+      let cur = null;
+      ink.onpointerdown = (e) => {
+        if (!drawing) return;
+        ink.setPointerCapture(e.pointerId);
+        const r = ink.getBoundingClientRect();
+        cur = { color, width, pts: [[(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]] };
+        strokes.push(cur); paintInk();
+      };
+      ink.onpointermove = (e) => {
+        if (!cur) return;
+        const r = ink.getBoundingClientRect();
+        cur.pts.push([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+        paintInk();
+      };
+      ink.onpointerup = ink.onpointercancel = () => { cur = null; };
+    }
+
+    // ---------- filters ----------
+    function filterBar() {
+      closePanels(); drawMode(false);
+      const row = h('div', { class: 'se-filters', role: 'radiogroup', 'aria-label': 'Photo filter' },
+        FILTERS.map(f => h('button', { type: 'button', role: 'radio', 'aria-checked': String(f.id === filter), class: 'se-filter', onclick: () => {
+          filter = f.id; bg.style.filter = f.css === 'none' ? '' : f.css;
+          row.querySelectorAll('.se-filter').forEach(b => b.setAttribute('aria-checked', String(b.dataset.f === filter)));
+        }, dataset: { f: f.id } },
+          h('img', { src: url, alt: '', style: { filter: f.css } }), h('span', null, f.label))),
+        h('button', { type: 'button', class: 'btn small primary se-filters-done', onclick: () => row.remove() }, 'Done'));
+      stage.append(row);
+      popIn(row, { from: 'translateY(10px)', duration: 160 });
+    }
 
     // ---------- text panel ----------
     function textPanel(existing) {
@@ -238,8 +352,19 @@ export function editStory(file) {
       // background: same "cover" crop as on screen
       const iw = bg.naturalWidth, ih = bg.naturalHeight;
       const s = Math.max(OUT_W / iw, OUT_H / ih);
+      const f = FILTERS.find(x => x.id === filter);
+      const canFilter = 'filter' in ctx;
+      if (f.css !== 'none' && canFilter) ctx.filter = f.css;
       ctx.drawImage(bg, (OUT_W - iw * s) / 2, (OUT_H - ih * s) / 2, iw * s, ih * s);
+      ctx.filter = 'none';
+      if (f.css !== 'none' && !canFilter) applyMatrix(ctx, f.id);
+      if (strokes.length) {
+        const off = document.createElement('canvas'); off.width = OUT_W; off.height = OUT_H;
+        paintInk(off.getContext('2d'), OUT_W, OUT_H);
+        ctx.drawImage(off, 0, 0);
+      }
       for (const st of stickers) {
+        if (INTERACTIVE.has(st.type)) continue;
         const fs = SIZE[st.type] * OUT_W;
         ctx.save();
         ctx.translate(st.x * OUT_W, st.y * OUT_H);
@@ -274,14 +399,17 @@ export function editStory(file) {
     share.onclick = async () => {
       share.disabled = true; share.textContent = 'Preparing…';
       try {
-        const out = stickers.length ? await render() : file;
-        finish({ file: out, caption: caption.value.trim() });
+        const interactive = stickers.filter(x => INTERACTIVE.has(x.type));
+        const out = stickers.length || strokes.length || filter !== 'normal' ? await render() : file;
+        // Interactive stickers need the 9:16 picture, so their places match for every viewer.
+        const saved = interactive.map(x => ({ id: x.sid, type: x.type, x: +x.x.toFixed(4), y: +x.y.toFixed(4), scale: +x.scale.toFixed(3), rot: +x.rot.toFixed(3), ...x.data }));
+        finish({ file: out, caption: caption.value.trim(), stickers: saved });
       } catch { share.disabled = false; share.textContent = 'Share'; }
     };
 
     // ---------- open / close ----------
-    const onKey = (e) => { if (e.key === 'Escape' && !root.querySelector('.se-text-panel') && !document.querySelector('.popover')) finish(null); };
-    const onResize = () => stickers.forEach(draw);
+    const onKey = (e) => { if (e.key === 'Escape' && !root.querySelector('.se-text-panel, .se-filters, .se-pen') && !document.querySelector('.popover')) finish(null); };
+    const onResize = () => { stickers.forEach(draw); sizeInk(); };
     const onNav = () => finish(null);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
@@ -298,11 +426,34 @@ export function editStory(file) {
       resolve(result);
     }
     bg.decode?.().catch(() => {});
+    requestAnimationFrame(sizeInk);
     share.focus();
   });
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// Colour matrices for browsers whose canvas can't use CSS filters (close to the CSS look).
+const MATRIX = {
+  warm: [1.15, 0.1, 0, 0, 8, 0.05, 1.05, 0, 0, 4, 0, 0, 0.9, 0, 0],
+  cool: [0.92, 0, 0.05, 0, 0, 0, 1.02, 0.05, 0, 2, 0.05, 0.05, 1.12, 0, 8],
+  vivid: [1.4, -0.2, -0.2, 0, 0, -0.2, 1.4, -0.2, 0, 0, -0.2, -0.2, 1.4, 0, 0],
+  fade: [0.8, 0.05, 0.05, 0, 30, 0.05, 0.8, 0.05, 0, 30, 0.05, 0.05, 0.8, 0, 30],
+  mono: [0.33, 0.56, 0.11, 0, -10, 0.33, 0.56, 0.11, 0, -10, 0.33, 0.56, 0.11, 0, -10],
+  dream: [1.1, 0.05, 0.05, 0, 10, 0.05, 1.05, 0.1, 0, 10, 0.1, 0.05, 1.12, 0, 14],
+  noir: [0.45, 0.75, 0.15, 0, -45, 0.45, 0.75, 0.15, 0, -45, 0.45, 0.75, 0.15, 0, -45],
+};
+function applyMatrix(ctx, id) {
+  const m = MATRIX[id]; if (!m) return;
+  const img = ctx.getImageData(0, 0, OUT_W, OUT_H), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    d[i] = m[0] * r + m[1] * g + m[2] * b + m[4];
+    d[i + 1] = m[5] * r + m[6] * g + m[7] * b + m[9];
+    d[i + 2] = m[10] * r + m[11] * g + m[12] * b + m[14];
+  }
+  ctx.putImageData(img, 0, 0);
+}
 function contrast(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? '#1d1020' : '#ffffff';

@@ -21,6 +21,7 @@ document.getElementById('boot-logo')?.append(logo({ size: 'lg' }));
 route('/', () => import('./feed/feed.js'), { tab: 'home', keepScroll: true, wide: true });
 route('/post/:id', () => import('./feed/post.js'), { tab: 'home' });
 route('/new', () => import('./feed/compose.js'), { tab: 'new' });
+route('/new/:mode', () => import('./feed/compose.js'), { tab: 'new' });
 route('/search', () => import('./search/search.js'), { tab: 'search', wide: true });
 route('/explore', () => import('./search/search.js'), { tab: 'search', wide: true });
 route('/reels', () => import('./feed/reels.js'), { tab: 'reels', full: true, hideTabbar: false });
@@ -63,7 +64,7 @@ function showAuth(mode = 'login', extra) {
 function teardownApp() {
   import('./core/settings-store.js').then(m => m.forgetSettings()).catch(() => {});
   gateCleanup?.(); gateCleanup = null;
-  unroute('/admin');
+  unroute('/admin'); unroute('/admin/:section');
   clearSidenav();
   import('./chat/dock.js').then(m => m.stopDock()).catch(() => {});
   if (appStarted) { stopRealtime(); stopRouter(); appStarted = false; }
@@ -89,6 +90,26 @@ async function enter() {
   refreshFooters();
   rememberAccount(me);
 
+  if (me.status === 'approved' && (me.banned || me.suspended_until)) {
+    // Suspended or banned: no access, only an explanation and Log out.
+    teardownGateOnly();
+    showOnly('auth');
+    const { h, icon } = await import('./core/ui.js');
+    const until = me.suspended_until && new Date(me.suspended_until);
+    const forever = until && until.getFullYear() > new Date().getFullYear() + 50;
+    $('auth-root').replaceChildren(h('main', { class: 'auth-card gate-card', role: 'main' },
+      h('div', { class: 'gate-ic danger' }, icon(me.banned ? 'ban' : 'clock')),
+      h('h1', null, me.banned ? 'This account is banned' : 'Your account is suspended'),
+      h('p', { class: 'muted' }, me.banned ? 'An admin turned off this account.'
+        : forever ? 'An admin paused this account until further notice.'
+        : `You can use ${'Orbi'} again on ${until.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}.`),
+      me.suspend_reason ? h('p', { class: 'gate-reason' }, `Reason: ${me.suspend_reason}`) : null,
+      h('div', { class: 'row', style: { justifyContent: 'center', gap: '8px' } },
+        h('button', { type: 'button', class: 'btn soft', onclick: () => enter() }, 'Check again'),
+        h('button', { type: 'button', class: 'btn', onclick: signOut }, icon('logout'), 'Log out'))));
+    return;
+  }
+
   if (me.status !== 'approved') {
     teardownGateOnly();
     showOnly('auth');
@@ -105,8 +126,11 @@ function teardownGateOnly() { gateCleanup?.(); gateCleanup = null; }
 
 async function startApp(me) {
   teardownGateOnly();
-  unroute('/admin');
-  if (me.is_admin) route('/admin', () => import('./admin/admin.js'), { tab: 'profile', wide: true });
+  unroute('/admin'); unroute('/admin/:section');
+  if (me.is_admin || me.is_moderator) {
+    route('/admin', () => import('./admin/admin.js'), { tab: 'profile', wide: true });
+    route('/admin/:section', () => import('./admin/admin.js'), { tab: 'profile', wide: true });
+  }
   showOnly('app');
   mount($('tab-avatar'), avatar(me, 28));
   buildSidenav();
@@ -163,14 +187,27 @@ updateOnline();
 // ---- Service worker (offline app shell + photo cache) ------------------------
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker?.register('sw.js').then((reg) => {
+    // "Update ready" bar with a Refresh button, shown until you tap it (or close it).
+    const offer = (worker) => {
+      if (!worker || !navigator.serviceWorker.controller || document.getElementById('update-bar')) return;
+      import('./core/ui.js').then(({ h, icon }) => {
+        const bar = h('div', { id: 'update-bar', class: 'update-bar', role: 'status' },
+          h('span', { class: 'ub-ic', 'aria-hidden': 'true' }, icon('sprout')),
+          h('span', { class: 'grow' }, h('b', null, 'Update ready'), h('small', null, 'A new version of the app is ready.')),
+          h('button', { type: 'button', class: 'btn small primary', onclick: () => { bar.querySelector('.btn').disabled = true; worker.postMessage({ type: 'SKIP_WAITING' }); } }, 'Refresh'),
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Later', onclick: () => bar.remove() }, icon('close')));
+        document.body.append(bar);
+      });
+    };
+    if (reg.waiting) offer(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
-      nw?.addEventListener('statechange', () => {
-        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-          toast('A new version is ready.', { action: 'Refresh', onAction: () => nw.postMessage({ type: 'SKIP_WAITING' }), ms: 10000 });
-        }
-      });
+      nw?.addEventListener('statechange', () => { if (nw.state === 'installed') offer(nw); });
     });
+    // Look for a new version when you come back to the app, and every 30 minutes.
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
   }).catch((e) => console.warn('SW registration failed', e));
   // When the new version takes over, reload once so all files match.
   // (Not on the very first visit, when there was no old version.)

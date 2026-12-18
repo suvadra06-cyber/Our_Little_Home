@@ -6,6 +6,8 @@ import { VAPID_PUBLIC_KEY } from '../config.js';
 import { AppError } from '../core/supa.js';
 
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 function keyBytes(b64) {
   const pad = '='.repeat((4 - (b64.length % 4)) % 4);

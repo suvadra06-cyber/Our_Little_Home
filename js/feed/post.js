@@ -1,5 +1,5 @@
 // One post with its comments. Comments can be replied to, edited and deleted.
-import { sb, q, read } from '../core/supa.js';
+import { sb, q, read, rpc } from '../core/supa.js';
 import { state } from '../core/store.js';
 import { h, topbar, spinner, empty, errorBox, menu, confirmDialog, promptDialog, toastError, timeAgo, autoGrow, icon } from '../core/ui.js';
 import { avatar } from '../storage/media.js';
@@ -76,7 +76,9 @@ export default async function render(root, { id }) {
 
   function comment(c, isReply) {
     const mine = c.author_id === state.me.id;
-    const canDelete = mine || post.author_id === state.me.id || state.me.role === 'owner' || ['admin', 'moderator'].includes(state.me.staff_role);
+    const staff = (state.me.staff_level || 0) >= 2;
+    const canDeleteAsOwner = mine || post.author_id === state.me.id;
+    const canDelete = canDeleteAsOwner || staff;
     const text = h('p', null, h('b', null, h('a', { href: `#/profile/${c.author_id}`, style: { textDecoration: 'none' } }, c.author.display_name)), ' ', c.body);
     const likeBtn = h('button', { type: 'button', class: 'c-like', 'aria-pressed': String(!!c.liked), 'aria-label': c.liked ? 'Unlike comment' : 'Like comment' }, icon(c.liked ? 'heartFill' : 'heart'));
     const likeCount = h('span', { class: 'c-likes' }, c.like_count ? (c.like_count === 1 ? '1 like' : `${c.like_count} likes`) : '');
@@ -100,10 +102,12 @@ export default async function render(root, { id }) {
           likeCount,
           h('button', { type: 'button', onclick: () => setReply(c.parent_id ? replyParent(c) : c) }, 'Reply'),
           c.restricted ? h('span', { class: 'restricted-note' }, 'Only you and they can see this') : null,
-          (mine || canDelete) ? h('button', { type: 'button', 'aria-label': 'Comment options', onclick: (e) => menu([
+          h('button', { type: 'button', 'aria-label': 'Comment options', onclick: (e) => menu([
             mine && { label: 'Edit', icon: 'edit', onClick: () => edit(c) },
+            !mine && { label: 'Report', icon: 'flag', onClick: async () => { const { reportDialog } = await import('../profile/help.js'); reportDialog({ kind: 'comment', target_user: c.author_id, target_comment: c.id }); } },
+            !mine && staff && !canDeleteAsOwner && { label: 'Hide (moderation)', icon: 'eyeOff', onClick: async () => { try { await rpc('mod_hide', { p_kind: 'comment', p_id: c.id, p_hidden: true }); load(); } catch (er) { toastError(er); } } },
             canDelete && { label: 'Delete', icon: 'trash', danger: true, onClick: () => del(c) },
-          ], { anchor: e.currentTarget, title: 'Comment options' }) }, icon('more')) : null)),
+          ], { anchor: e.currentTarget, title: 'Comment options' }) }, icon('more')))),
       likeBtn);
     // Double-tap a comment to like it.
     el.addEventListener('pointerup', (e) => { if (e.target.closest('button, a')) return; const t = Date.now(); if (t - lastTap < 320 && !c.liked) likeBtn.click(); lastTap = t; });

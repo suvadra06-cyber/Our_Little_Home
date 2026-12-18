@@ -1,11 +1,12 @@
 // Profile: photo, name, bio (editable for me), posts / followers / following, highlights,
-// and tabs: Posts · Reels · Tagged · Saved (only mine) · Archive (only mine).
+// and tabs: Posts · Reels · Reshares · Tagged (only when there are tags).
+// Saved and Archive live in Settings now.
 import { sb, q, read, rpc } from '../core/supa.js';
 import { state, on, rememberProfile, emit } from '../core/store.js';
 import { h, icon, iconBtn, topbar, spinner, empty, errorBox, busy, menu, toast, toastError, confirmDialog, promptDialog, plural } from '../core/ui.js';
 import { avatar, mediaImg, signedUrl } from '../storage/media.js';
 import { go } from '../core/router.js';
-import { openUserStories, openHighlight, addStory } from '../stories/stories.js';
+import { openUserStories, openHighlight } from '../stories/stories.js';
 import { footer } from '../core/brand.js';
 
 const PAGE = 24;
@@ -13,9 +14,8 @@ const ROLE_LABEL = { owner: 'Owner', partner: 'Partner' };
 const TABS = [
   { id: 'posts', label: 'Posts', icon: 'layers' },
   { id: 'reels', label: 'Reels', icon: 'reels' },
-  { id: 'tagged', label: 'Tagged', icon: 'tag' },
-  { id: 'saved', label: 'Saved', icon: 'bookmark', mine: true },
-  { id: 'archive', label: 'Archive', icon: 'archive', mine: true },
+  { id: 'reshares', label: 'Reshares', icon: 'repost' },
+  { id: 'tagged', label: 'Tagged', icon: 'tag', onlyIf: (p) => p.tagged_count > 0 },
 ];
 
 export default async function render(root, params) {
@@ -24,11 +24,7 @@ export default async function render(root, params) {
   const titleEl = h('h1', null, mine ? state.me.display_name : 'Profile');
   const moreBtn = iconBtn('more', 'More options', (e) => openMenu(e.currentTarget));
   const actions = mine
-    ? [iconBtn('plus', 'Create', (e) => menu([
-        { label: 'Post', icon: 'image', onClick: () => go('/new') },
-        { label: 'Story', icon: 'sticker', onClick: () => addStory(e.currentTarget, () => toast('Story shared')) },
-        { label: 'Shared album', icon: 'album', onClick: () => go('/albums') },
-      ], { anchor: e.currentTarget, title: 'Create' })),
+    ? [iconBtn('plus', 'Create', async (e) => { const a = e.currentTarget; (await import('../feed/create-menu.js')).openCreate(a, { onStory: () => toast('Story shared') }); }),
        h('a', { class: 'icon-btn', href: '#/settings', 'aria-label': 'Settings and activity' }, icon('settings'))]
     : [moreBtn];
   root.append(topbar({ title: titleEl, back: !mine, actions }));
@@ -40,7 +36,7 @@ export default async function render(root, params) {
   catch (e) { body.replaceChildren(errorBox(e, () => { root.replaceChildren(); render(root, params); })); return; }
   if (!profile) { body.replaceChildren(empty('users', 'Profile not found', "This person isn't a member any more, or their profile isn't available.", h('a', { class: 'btn', href: '#/search' }, 'Search people'))); return; }
   rememberProfile(profile);
-  titleEl.replaceChildren(profile.is_private ? icon('lock', 'title-ic') : '', profile.display_name);
+  titleEl.replaceChildren(profile.is_private ? icon('lock', 'title-ic') : '', profile.display_name, profile.verified ? h('span', { class: 'verified', 'aria-label': 'Verified' }, icon('check')) : '');
 
   // ---- header ----
   const ring = h('button', { type: 'button', class: 'profile-pic', 'aria-label': `${profile.display_name}'s photo` }, avatar(profile, 150));
@@ -84,6 +80,8 @@ export default async function render(root, params) {
   const birthday = profile.birthday ? h('p', { class: 'profile-meta' }, icon('gift'), new Date(profile.birthday + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })) : null;
   const badges = h('div', { class: 'profile-badges' },
     ROLE_LABEL[profile.role] ? h('span', { class: 'pill' }, ROLE_LABEL[profile.role]) : null,
+    profile.suspended_until ? h('span', { class: 'pill danger' }, icon('clock'), `Suspended until ${new Date(profile.suspended_until).toLocaleDateString()}`) : null,
+    profile.banned ? h('span', { class: 'pill danger' }, icon('ban'), 'Banned') : null,
     !mine && profile.follows_me ? h('span', { class: 'pill gray' }, 'Follows you') : null,
     !mine && profile.is_close_friend ? h('span', { class: 'pill leaf' }, icon('starFill'), 'Close friend') : null);
 
@@ -123,10 +121,36 @@ export default async function render(root, params) {
          : profile.is_blocked ? [h('button', { type: 'button', class: 'btn soft', onclick: () => relation('block', false) }, 'Unblock')]
          : [followBtn, msgBtn]);
 
+  // Tags waiting for my OK
+  const tagReview = mine && profile.pending_tags ? h('button', { type: 'button', class: 'tag-review-bar', onclick: reviewTags },
+    icon('tag'), h('span', { class: 'grow' }, h('b', null, `${profile.pending_tags} ${profile.pending_tags === 1 ? 'tag' : 'tags'} to review`), h('small', null, 'Choose what shows on your profile')), icon('chevron', 'chev')) : null;
+  async function reviewTags() {
+    const { sheet } = await import('../core/ui.js');
+    const box = h('div', { class: 'sheet-body' }, spinner());
+    const s = sheet(box, { title: 'Photos you’re tagged in', wide: true, onClose: () => { if (changed) { root.replaceChildren(); render(root, params); } } });
+    let changed = false;
+    try {
+      const list = await read('my_pending_tags');
+      if (!list.length) { box.replaceChildren(h('p', { class: 'muted center' }, 'Nothing to review.')); return; }
+      box.replaceChildren(...list.map(p => {
+        const row = h('div', { class: 'tag-review' },
+          h('a', { href: `#/post/${p.id}`, class: 'tr-thumb', onclick: () => s.close() }, tile(p)),
+          h('div', { class: 'grow' }, h('b', null, p.author.display_name), h('div', { class: 'muted small' }, 'tagged you')),
+          h('div', { class: 'tr-actions' }));
+        const act = (action, label, cls) => h('button', { type: 'button', class: `btn small ${cls}`, onclick: (e) => busy(e.currentTarget, async () => {
+          await rpc('respond_tag', { p_post: p.id, p_action: action }); changed = true;
+          row.replaceChildren(h('span', { class: 'muted small' }, action === 'approve' ? 'Shown on your profile' : action === 'hide' ? 'Hidden from your profile' : 'Tag removed'));
+        }) }, label);
+        row.lastChild.append(act('approve', 'Show', 'primary'), act('hide', 'Hide', 'soft'), act('remove', 'Remove', 'soft'));
+        return row;
+      }));
+    } catch (e) { box.replaceChildren(errorBox(e)); }
+  }
+
   const head = h('section', { class: 'profile-head' },
     ring,
     h('div', { class: 'profile-info' },
-      h('h2', { class: 'profile-name' }, profile.display_name),
+      h('h2', { class: 'profile-name' }, profile.display_name, profile.verified ? h('span', { class: 'verified', title: 'Verified', 'aria-label': 'Verified' }, icon('check')) : null),
       stats, badges, bioEl, birthday, buttons));
 
   // ---- highlights ----
@@ -142,8 +166,9 @@ export default async function render(root, params) {
         mine ? h('div', { role: 'listitem' }, h('button', { type: 'button', class: 'hl new', onclick: newHighlight }, h('span', { class: 'hl-cover' }, icon('plus')), h('span', { class: 'label' }, 'New'))) : null].filter(Boolean));
       highlights.hidden = !list.length && !mine;
       if (mine) list.forEach((hl, i) => {
-        const b = highlights.children[i]?.firstChild;
-        b?.append(h('span', { class: 'hl-more', role: 'button', tabindex: '0', 'aria-label': `Options for ${hl.title}`, onclick: (e) => { e.stopPropagation(); hlMenu(hl, e.currentTarget); } }, icon('more')));
+        const item = highlights.children[i];
+        item?.classList.add('hl-item');
+        item?.append(h('button', { type: 'button', class: 'hl-more', 'aria-label': `Options for ${hl.title}`, onclick: (e) => { e.stopPropagation(); hlMenu(hl, e.currentTarget); } }, icon('more')));
       });
     } catch { highlights.hidden = true; }
   }
@@ -155,6 +180,7 @@ export default async function render(root, params) {
   };
   function hlMenu(hl, anchor) {
     menu([
+      { label: 'Change cover', icon: 'image', onClick: () => coverPicker(hl) },
       { label: 'Rename', icon: 'edit', onClick: async () => {
         const t = (await promptDialog('Rename highlight', { value: hl.title, maxLength: 30 }))?.trim();
         if (!t) return;
@@ -166,6 +192,35 @@ export default async function render(root, params) {
       } },
     ], { anchor, title: hl.title });
   }
+  /** Pick a cover from the highlight's stories, or upload an image. */
+  async function coverPicker(hl) {
+    const { sheet } = await import('../core/ui.js');
+    const { pickFiles, uploadPhotos } = await import('../storage/media.js');
+    sheet((close) => {
+      const set = async (path, btn) => busy(btn, async () => {
+        await q(() => sb.from('highlights').update({ cover_path: path }).eq('id', hl.id));
+        close(); toast('Cover changed'); loadHighlights();
+      });
+      const grid = h('div', { class: 'pick-grid' }, hl.stories.map(st => {
+        const b = h('button', { type: 'button', class: 'pick', 'aria-pressed': String(hl.cover_path === st.thumb_path), 'aria-label': 'Use this story as cover' },
+          mediaImg({ path: st.thumb_path || st.path, blur: st.blur, preferThumb: true, alt: '' }), h('span', { class: 'pick-check' }, icon('check')));
+        b.onclick = () => set(st.thumb_path || st.path, b);
+        return b;
+      }));
+      const upload = h('button', { type: 'button', class: 'btn soft block' }, icon('image'), 'Upload an image');
+      upload.onclick = async () => {
+        const [f] = await pickFiles();
+        if (!f) return;
+        await busy(upload, async () => {
+          const [up] = await uploadPhotos([f], `stories/${state.me.id}`);
+          await q(() => sb.from('highlights').update({ cover_path: up.thumb_path || up.path }).eq('id', hl.id));
+          close(); toast('Cover changed'); loadHighlights();
+        });
+      };
+      return h('div', { class: 'sheet-body' }, h('div', { class: 'hl-cover-preview' }, hlCover(hl)), grid, upload);
+    }, { title: `Cover for “${hl.title}”`, wide: true });
+  }
+
   async function newHighlight() {
     let stories = [];
     try { stories = await read('my_story_archive'); } catch (e) { return toastError(e); }
@@ -193,7 +248,7 @@ export default async function render(root, params) {
   }
 
   // ---- tabs + grid ----
-  const tabs = TABS.filter(t => !t.mine || mine);
+  const tabs = TABS.filter(t => !t.onlyIf || t.onlyIf(profile));
   let tab = 'posts';
   const tabBar = h('div', { class: 'profile-tabs', role: 'tablist', 'aria-label': 'Profile sections' },
     tabs.map(t => h('button', { type: 'button', role: 'tab', id: `ptab-${t.id}`, 'aria-label': t.label, 'aria-selected': String(t.id === tab), 'aria-controls': 'ppanel', onclick: () => switchTab(t.id) },
@@ -207,7 +262,7 @@ export default async function render(root, params) {
       profile.follow_status === 'pending' ? "Your request is waiting. You'll see their posts once they accept." : 'Follow this account to see their photos and videos.')), footer());
     return;
   }
-  body.replaceChildren(head, highlights, tabBar, grid, status, sentinel, footer());
+  body.replaceChildren(head, tagReview || '', highlights, tabBar, grid, status, sentinel, footer());
   loadHighlights();
 
   let posts = [], done = false, loading = false, gen = 0;
@@ -222,8 +277,7 @@ export default async function render(root, params) {
   async function fetchPage(last) {
     const before = last?.created_at ?? null;
     if (tab === 'tagged') return read('tagged_posts', { p_user: id, p_limit: PAGE, p_before: before });
-    const mode = tab === 'reels' ? 'reels' : tab === 'saved' ? 'saved' : tab === 'archive' ? 'archive' : null;
-    return read('feed', { p_author: mode === 'saved' ? null : id, p_limit: PAGE, p_before: before, p_before_id: last?.id ?? null, p_mode: mode });
+    return read('feed', { p_author: id, p_limit: PAGE, p_before: before, p_before_id: last?.id ?? null, p_mode: tab });
   }
   async function more() {
     if (done || loading) return;
@@ -241,11 +295,10 @@ export default async function render(root, params) {
     finally { if (my === gen) loading = false; }
   }
   function emptyFor(t) {
-    if (t === 'posts') return empty('image', mine ? 'Share your first photo' : 'No posts yet', mine ? 'Your posts will show up here.' : null, mine ? h('a', { class: 'btn primary', href: '#/new' }, 'Add a post') : null);
-    if (t === 'reels') return empty('reels', 'No reels yet', mine ? 'Share a short video as a reel.' : null, mine ? h('a', { class: 'btn primary', href: '#/new' }, 'Create a reel') : null);
-    if (t === 'tagged') return empty('tag', 'No tagged posts', mine ? 'When people tag you in photos, they show up here.' : null);
-    if (t === 'saved') return empty('bookmark', 'Nothing saved yet', 'Tap the bookmark under any post to save it. Only you can see what you save.');
-    return empty('archive', 'Archive is empty', 'Posts you archive are hidden from others and kept here. You can show them again any time.');
+    if (t === 'posts') return empty('image', mine ? 'Share your first photo' : 'No posts yet', mine ? 'Your posts will show up here.' : null, mine ? h('a', { class: 'btn primary', href: '#/new/photos' }, 'Add a post') : null);
+    if (t === 'reels') return empty('reels', 'No reels yet', mine ? 'Share a short video as a reel.' : null, mine ? h('a', { class: 'btn primary', href: '#/new/reel' }, 'Create a reel') : null);
+    if (t === 'reshares') return empty('repost', 'No reshares yet', mine ? 'Posts you reshare to your profile show up here.' : null);
+    return empty('tag', 'No tagged posts', mine ? 'When you approve a tag, the post shows up here.' : null);
   }
 
   const io = new IntersectionObserver((es) => es[0].isIntersecting && more(), { rootMargin: '800px' });
@@ -284,12 +337,13 @@ export default async function render(root, params) {
         try { await rpc('remove_follower', { p_follower: id }); profile.follows_me = false; toast('Follower removed'); } catch (e) { toastError(e); }
       } },
       { label: 'Copy profile link', icon: 'link', onClick: shareProfile },
+      profile.can_moderate && { label: 'Moderate this account', icon: 'shield', onClick: async () => { (await import('../admin/admin.js')).openUserAdmin(id, () => { root.replaceChildren(); render(root, params); }); } },
       { label: 'Report', icon: 'flag', onClick: async () => { const { reportDialog } = await import('./help.js'); reportDialog({ kind: 'person', target_user: id }); } },
       { label: profile.is_blocked ? 'Unblock' : 'Block', icon: 'ban', danger: !profile.is_blocked, onClick: async () => {
         if (!profile.is_blocked && !(await confirmDialog(`Block ${profile.display_name}?`, { ok: 'Block', danger: true, detail: "They won't be able to see your profile, posts or stories, or message you. We won't tell them." }))) return;
         relation('block', !profile.is_blocked);
       } },
-    ], { anchor, title: profile.display_name });
+    ].filter(Boolean), { anchor, title: profile.display_name });
   }
 
   const offDel = on('post-deleted', (p) => grid.querySelector(`a[data-id="${p?.id}"]`)?.remove());

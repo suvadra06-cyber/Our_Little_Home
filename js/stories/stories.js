@@ -8,6 +8,7 @@ import { avatar, mediaImg, pickFiles, uploadPhotos, removeFiles, signedUrl } fro
 import { takePhoto } from '../storage/camera.js';
 import { openEmojiPicker } from '../core/emoji-picker.js';
 import { editStory } from './story-editor.js';
+import { stickerOverlay } from './story-stickers.js';
 
 const STORY_MS = 5000;
 const QUICK = ['❤️', '😂', '😮', '😢', '😍', '🔥'];
@@ -109,7 +110,7 @@ export async function storyFromFile(file, onDone) {
   let up;
   try {
     [up] = await uploadPhotos([result.file], `stories/${state.me.id}`, (f) => t.set(f));
-    const row = await q(() => sb.from('stories').insert({ path: up.path, thumb_path: up.thumb_path, blur: up.blur, caption: result.caption, audience }).select('*').single());
+    const row = await q(() => sb.from('stories').insert({ path: up.path, thumb_path: up.thumb_path, blur: up.blur, caption: result.caption, audience, stickers: result.stickers || [] }).select('*').single());
     t.done(audience === 'close_friends' ? 'Shared with close friends' : 'Story shared');
     onDone?.(row);
   } catch (e) {
@@ -155,9 +156,10 @@ export function openViewer(groups, gi, onChange) {
   const bars = h('div', { class: 'story-bars', 'aria-hidden': 'true' });
   const top = h('div', { class: 'story-top' });
   const stageMedia = h('div');
+  const overlay = h('div', { class: 'story-overlay-host' });
   const caption = h('div', { class: 'story-caption', 'aria-live': 'polite' });
   const foot = h('div', { class: 'story-foot' });
-  const stage = h('div', { class: 'story-stage' }, stageMedia, bars, top, caption, foot,
+  const stage = h('div', { class: 'story-stage' }, stageMedia, overlay, bars, top, caption, foot,
     h('button', { type: 'button', class: 'story-tap prev', 'aria-label': 'Previous', onclick: () => step(-1) }),
     h('button', { type: 'button', class: 'story-tap next', 'aria-label': 'Next', onclick: () => step(1) }));
   const viewer = h('div', { class: 'story-viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Stories', tabindex: '-1' }, stage);
@@ -165,8 +167,8 @@ export function openViewer(groups, gi, onChange) {
   const pause = () => { if (!paused) { paused = true; elapsed += performance.now() - startedAt; } };
   const resume = () => { if (paused) { paused = false; startedAt = performance.now(); } };
   // Hold to pause
-  stage.addEventListener('pointerdown', (e) => { if (!e.target.closest('button, a')) pause(); });
-  stage.addEventListener('pointerup', (e) => { if (!e.target.closest('button, a') && !document.querySelector('.popover, .sheet')) resume(); });
+  stage.addEventListener('pointerdown', (e) => { if (!e.target.closest('button, a, .isticker')) pause(); });
+  stage.addEventListener('pointerup', (e) => { if (!e.target.closest('button, a, .isticker') && !document.querySelector('.popover, .sheet')) resume(); });
   stage.addEventListener('pointercancel', resume);
   // Swipe down to close
   let sy = null;
@@ -219,11 +221,16 @@ export function openViewer(groups, gi, onChange) {
       mine ? iconBtn('more', 'Story options', (e) => { pause(); menu([
         { label: 'Add to highlight', icon: 'starFill', onClick: () => addToHighlight(s) },
         { label: 'Delete this story', icon: 'trash', danger: true, onClick: () => del(s) }], { anchor: e.currentTarget, onClose: () => setTimeout(() => { if (!document.querySelector('.sheet-backdrop')) resume(); }, 0) }); }) : null,
+      !mine && !g.highlight ? iconBtn('more', 'Story options', (e) => { pause(); menu([
+        { label: 'Report story', icon: 'flag', onClick: async () => { const { reportDialog } = await import('../profile/help.js'); reportDialog({ kind: 'story', target_user: g.author_id, target_story: s.id }); } },
+        (state.me.staff_level || 0) >= 2 ? { label: 'Hide (moderation)', icon: 'eyeOff', onClick: async () => { try { await rpc('mod_hide', { p_kind: 'story', p_id: s.id, p_hidden: true }); toast('Story hidden'); step(1); } catch (er) { toastError(er); } } } : null,
+      ].filter(Boolean), { anchor: e.currentTarget, onClose: () => setTimeout(() => { if (!document.querySelector('.sheet-backdrop')) resume(); }, 0) }); }) : null,
       hlMine ? iconBtn('more', 'Highlight options', (e) => { pause(); menu([
         { label: 'Remove from highlight', icon: 'trash', danger: true, onClick: () => removeFromHighlight(s) }], { anchor: e.currentTarget, onClose: () => setTimeout(resume, 0) }); }) : null,
       iconBtn('close', 'Close stories', close));
     stageMedia.replaceChildren(mediaImg({ path: s.path, thumb: s.thumb_path, blur: s.blur, eager: true, contain: true, alt: s.caption || `Story by ${g.display_name}` }));
     caption.textContent = s.caption || '';
+    overlay.replaceChildren(stickerOverlay(s, g.highlight ? 'static' : mine ? 'owner' : 'view', { pause, resume, close }) || '');
     foot.replaceChildren();
     if (g.highlight) {
       /* highlights: no views, reactions or replies */
@@ -234,8 +241,8 @@ export function openViewer(groups, gi, onChange) {
     } else {
       if (!s.seen) {
         s.seen = true;
-        // A duplicate (already seen on another device) is fine, so errors are ignored.
-        sb.from('story_views').insert({ story_id: s.id, viewer_id: state.me.id }).then(() => {}, () => {});
+        // Recorded once per viewer (seeing it again, or on another device, adds nothing).
+        rpc('mark_story_seen', { p_story: s.id }).catch(() => {});
         g.all_seen = g.stories.every(x => x.seen);
       }
       foot.append(h('div', { class: 'story-foot-stack' }, s.replies_allowed !== false ? replyBox(g, s) : null, reactBar(s)));

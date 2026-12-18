@@ -15,12 +15,11 @@ const ORBI_MARK = `<svg viewBox="0 0 48 48" aria-hidden="true" class="brand-mark
   <path d="M41.2 17.4c-1-4.2 1.1-7.4 5.6-8 .8 4.3-1.4 7.3-5.6 8z" fill="var(--leaf, #5f8f6e)"/>
   <path d="M41.9 16.4 45.4 11.2" stroke="var(--surface, #fff)" stroke-width=".9" stroke-linecap="round"/>
 </svg>`;
-// Our Little Home: a little house with a heart inside and a sprout on the roof.
-const OLH_MARK = `<svg viewBox="0 0 48 48" aria-hidden="true" class="brand-mark">
-  <path d="M8 22.5 24 9.5l16 13V38a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3z" fill="none" stroke="var(--accent, #c8366c)" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M24 34.5s-7-4.2-7-8.6c0-2.3 1.7-3.9 3.7-3.9 1.4 0 2.6.8 3.3 2 .7-1.2 1.9-2 3.3-2 2 0 3.7 1.6 3.7 3.9 0 4.4-7 8.6-7 8.6z" fill="var(--accent, #c8366c)"/>
-  <path d="M33 13.6V8.4" stroke="var(--leaf, #5f8f6e)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M33 9.6c0-2.6 1.9-4.3 4.6-4.3 0 2.6-1.9 4.3-4.6 4.3zM33 10.6c0-2.2-1.6-3.6-3.9-3.6 0 2.2 1.6 3.6 3.9 3.6z" fill="var(--leaf, #5f8f6e)"/>
+// "Us": two people under one roof, a little heart between them.
+export const US_MARK = `<svg viewBox="0 0 48 48" aria-hidden="true" class="us-mark" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M8 22 24 9l16 13"/>
+  <circle cx="18.5" cy="25" r="3.2"/><path d="M12.5 38c0-4.2 2.7-7 6-7s6 2.8 6 7"/>
+  <circle cx="29.5" cy="25" r="3.2"/><path d="M23.5 38c0-4.2 2.7-7 6-7s6 2.8 6 7"/>
 </svg>`;
 
 export const BRANDS = {
@@ -31,7 +30,7 @@ export const BRANDS = {
     apple: 'assets/icons/orbi/apple-touch-icon.png',
   },
   olh: {
-    name: 'Our Little Home', short: 'Little Home', mark: OLH_MARK, word: 'Our Little Home',
+    name: 'Our Little Home', short: 'Little Home', mark: ORBI_MARK, word: 'Our Little Home',
     manifest: 'manifest-olh.webmanifest',
     favicon: 'assets/icons/favicon.svg', favicon32: 'assets/icons/icon-32.png',
     apple: 'assets/icons/apple-touch-icon.png',

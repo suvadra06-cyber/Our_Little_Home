@@ -6,7 +6,9 @@ import { heartBurst } from '../core/fx.js';
 import { mediaImg, mediaVideo, avatar, removeFiles } from '../storage/media.js';
 
 export function postUrl(id) { return `${location.origin}${location.pathname}#/post/${id}`; }
-const canModerate = () => ['admin', 'moderator'].includes(state.me?.staff_role) || state.me?.role === 'owner';
+const canModerate = () => (state.me?.staff_level || 0) >= 2;
+/** Small verified tick next to a name. */
+export const verifiedBadge = (p) => (p?.verified ? h('span', { class: 'verified', title: 'Verified', 'aria-label': 'Verified' }, icon('check')) : null);
 
 /**
  * @param post  row from rpc('feed') (or any function that returns post_json)
@@ -24,13 +26,14 @@ export function postCard(post, opts = {}) {
     personLink(post.author_id, avatar(post.author, 36), { label: post.author.display_name }),
     h('div', { class: 'grow' },
       h('div', { class: 'post-who' },
-        personLink(post.author_id, h('b', { class: 'name' }, post.author.display_name)),
+        personLink(post.author_id, h('b', { class: 'name' }, post.author.display_name)), verifiedBadge(post.author),
         h('span', { class: 'dot-sep', 'aria-hidden': 'true' }, '·'),
         h('time', { class: 'muted', dateTime: post.created_at, title: new Date(post.created_at).toLocaleString() }, timeAgo(post.created_at)),
         post.edited_at ? h('span', { class: 'edited' }, ' · edited') : null),
       post.original ? h('div', { class: 'reshare-line' }, icon('repost'), 'Reshared from ',
         personLink(post.original.author_id, h('b', null, post.original.author.display_name))) : null,
-      post.kind === 'reel' ? h('div', { class: 'reshare-line' }, icon('reels'), 'Reel') : null),
+      post.kind === 'reel' ? h('div', { class: 'reshare-line' }, icon('reels'), 'Reel') : null,
+      post.hidden ? h('div', { class: 'reshare-line hidden-line' }, icon('eyeOff'), mine ? 'Hidden by a moderator — only you can see it' : 'Hidden by a moderator') : null),
     iconBtn('more', 'Post options', (e) => openMenu(e.currentTarget)));
 
   // --- media ---
@@ -132,6 +135,7 @@ export function postCard(post, opts = {}) {
       { label: 'Copy link', icon: 'link', onClick: () => navigator.clipboard?.writeText(postUrl(post.id)).then(() => toast('Link copied — only members can open it')) },
       !mine && { label: `Mute ${post.author.display_name}`, icon: 'bellOff', onClick: mute },
       !mine && { label: 'Report post', icon: 'flag', onClick: report },
+      !mine && canModerate() && { label: post.hidden ? 'Show again (moderation)' : 'Hide (moderation)', icon: 'eyeOff', onClick: modHide },
       (mine || canModerate()) && { label: mine ? 'Delete post' : 'Remove post (moderation)', icon: 'trash', danger: true, onClick: del },
     ], { anchor, title: 'Post options' });
   }
@@ -168,6 +172,15 @@ export function postCard(post, opts = {}) {
     } catch (e) { if (!/already exists/.test(e.message)) toastError(e); }
   }
 
+  async function modHide() {
+    try {
+      await rpc('mod_hide', { p_kind: 'post', p_id: post.id, p_hidden: !post.hidden });
+      post.hidden = !post.hidden;
+      toast(post.hidden ? 'Hidden. Only the author and moderators can see it.' : 'Shown again');
+      if (post.hidden) { el.remove(); emit('post-deleted', post); }
+    } catch (e) { toastError(e); }
+  }
+
   async function report() {
     const { reportDialog } = await import('../profile/help.js');
     reportDialog({ kind: 'post', post_id: post.id, target_user: post.author_id });
@@ -176,8 +189,12 @@ export function postCard(post, opts = {}) {
   async function del() {
     if (!(await confirmDialog(mine ? 'Delete this post?' : 'Remove this post?', { ok: mine ? 'Delete' : 'Remove', danger: true, detail: 'Its photos, likes and comments will be gone for good. To just hide it, use Archive.' }))) return;
     try {
-      await q(() => sb.from('posts').delete().eq('id', post.id));
-      if (!post.original) removeFiles(post.images.flatMap(i => [i.path, i.thumb_path, i.poster_path]));
+      if (mine) {
+        await q(() => sb.from('posts').delete().eq('id', post.id));
+        if (!post.original) removeFiles(post.images.flatMap(i => [i.path, i.thumb_path, i.poster_path]));
+      } else {
+        removeFiles(await rpc('mod_delete', { p_kind: 'post', p_id: post.id }));   // logged, and the author is told
+      }
       el.remove();
       emit('post-deleted', post);
       opts.onDeleted?.(post);

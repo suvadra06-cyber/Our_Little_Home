@@ -7,7 +7,7 @@ import { savedAccounts, switchTo } from './accounts.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ART = `<svg viewBox="0 0 420 420" aria-hidden="true" class="auth-art-svg">
-  <g fill="none" stroke="var(--line)" stroke-width="1.6">
+  <g class="art-orbits" fill="none" stroke="var(--line)" stroke-width="1.6">
     <ellipse cx="210" cy="210" rx="190" ry="72" transform="rotate(-24 210 210)"/>
     <ellipse cx="210" cy="210" rx="140" ry="140" stroke-dasharray="3 8"/>
     <ellipse cx="210" cy="210" rx="190" ry="72" transform="rotate(36 210 210)"/>
@@ -15,19 +15,19 @@ const ART = `<svg viewBox="0 0 420 420" aria-hidden="true" class="auth-art-svg">
   <circle cx="210" cy="210" r="58" fill="var(--accent)"/>
   <circle cx="190" cy="190" r="16" fill="#fff" opacity=".25"/>
   <g>
-    <rect x="44" y="96" width="78" height="96" rx="14" fill="var(--surface)" stroke="var(--line)"/>
+    <rect x="44" y="96" width="78" height="96" rx="14" class="art-card" fill="var(--surface)" stroke="var(--line)"/>
     <rect x="52" y="104" width="62" height="60" rx="9" fill="var(--accent-soft)"/>
     <path d="m56 158 18-18 12 12 10-8 14 14" fill="none" stroke="var(--accent-text)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="52" y="172" width="40" height="6" rx="3" fill="var(--surface-3)"/>
   </g>
   <g>
-    <rect x="292" y="250" width="96" height="58" rx="16" fill="var(--surface)" stroke="var(--line)"/>
+    <rect x="292" y="250" width="96" height="58" rx="16" class="art-card" fill="var(--surface)" stroke="var(--line)"/>
     <circle cx="316" cy="279" r="12" fill="var(--leaf-soft)" stroke="var(--leaf)"/>
     <rect x="336" y="268" width="40" height="7" rx="3.5" fill="var(--surface-3)"/>
     <rect x="336" y="282" width="28" height="7" rx="3.5" fill="var(--accent-soft)"/>
   </g>
   <g>
-    <circle cx="330" cy="92" r="24" fill="var(--surface)" stroke="var(--line)"/>
+    <circle cx="330" cy="92" r="24" class="art-card" fill="var(--surface)" stroke="var(--line)"/>
     <path d="M330 101s-9-5.4-9-11c0-3 2.2-5 4.8-5 1.8 0 3.3 1 4.2 2.6.9-1.6 2.4-2.6 4.2-2.6 2.6 0 4.8 2 4.8 5 0 5.6-9 11-9 11z" fill="var(--accent)"/>
   </g>
   <g fill="var(--leaf)">

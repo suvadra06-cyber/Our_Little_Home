@@ -32,7 +32,7 @@ export async function ensureMic(anchor) {
     if (!yes) return null;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 24000 } });
     localStorage.setItem('olh-mic-ok', '1');
     return stream;
   } catch (e) {
@@ -54,7 +54,7 @@ export class Recorder {
     const t = TYPES.find(([m]) => MediaRecorder.isTypeSupported?.(m));
     this.mime = t?.[0] || '';
     this.ext = t?.[1] || 'webm';
-    this.rec = new MediaRecorder(stream, { ...(this.mime ? { mimeType: this.mime } : {}), audioBitsPerSecond: 32000 });
+    this.rec = new MediaRecorder(stream, { ...(this.mime ? { mimeType: this.mime } : {}), audioBitsPerSecond: 16000 });   // speech-quality Opus, mono: ~120 KB a minute
     this.chunks = [];
     this.levels = [];
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);

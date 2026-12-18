@@ -1,5 +1,7 @@
 # Orbi (Our Little Home)
 
+> **Installing Update 3?** Jump to “Update 3 (December 2026)” below.
+
 A private, Instagram-style photo feed plus a real-time messenger for you, your partner and a few close friends.
 Everyone sees it as **Orbi**; you (the owner) and your partner see it as **Our Little Home**.
 The front end is plain static files for **GitHub Pages**; everything on the server side runs in **Supabase**
@@ -365,6 +367,135 @@ push delivery (they need your Google and Supabase settings; the push function wa
 Safari / iPhone, real cameras and microphones.
 
 ---
+
+## Update 3 (December 2026) — install it in this order
+
+Everything that already works stays, and no data is deleted. The database part is **one file**: `supabase/update-3.sql`.
+The service-worker version is now `orbi-v3.0.1`, so open apps show an **"Update ready → Refresh"** bar.
+
+### Step 1 — Supabase: run the SQL (2 minutes)
+1. Supabase → **SQL Editor → New query** → paste all of `supabase/update-3.sql` → **Run**.
+2. The last result is a check list; every line should say **✓ OK**. It is safe to run again.
+3. What it does on your live data, one time: everyone still waiting for approval gets in; existing tags count as approved.
+
+### Step 2 — GitHub: upload the files (5 minutes)
+GitHub → your repository → **Add file → Upload files** → drag the `css`, `js` and `assets` folders, `index.html` and `sw.js`
+from the zip (folders keep their place; files with the same name are replaced) → **Commit changes**.
+The exact list (5 new, 38 changed) is in `UPDATE-3-FILES.txt`. Nothing has to be deleted.
+
+### Step 3 — Push notifications (5 minutes)
+Already done for you: the `send-push` Edge Function is deployed on your project (Verify JWT off), and the public key is in `js/config.js`.
+What is left needs you, because secrets must never pass through me or the site:
+1. Open the private file **`orbi-push-secrets.txt`** (sent separately — **don't upload it to GitHub**).
+2. Supabase → **Edge Functions → Secrets** → add the four names and values from that file:
+   `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:` + your email), `NOTIFY_SECRET`. Save.
+3. Delete the file from your computer.
+4. Each person: **Settings → Notifications → Turn on for this device**, then pick the kinds they want.
+   On iPhone/iPad (iOS 16.4+) this only works in the app added to the Home Screen (**Share → Add to Home Screen**); the page explains it.
+
+### Step 4 — Supabase dashboard switches (2 minutes)
+- **Authentication → Sign In / Providers → Email:** sign-ups are open to everyone now. If you want new people to log in without
+  confirming their email first, turn **Confirm email** off (optional).
+- **Authentication → Attack Protection → Leaked password protection:** turn it **on** (the database advisor flagged it).
+- To stop new sign-ups at any time: **Admin → App settings → Sign-ups open** (no dashboard needed).
+
+### Step 5 — Google sign-in (optional)
+Same as in Update 2 (section 3 above). Nothing changed, except there is no quiz or approval after the first Google login any more.
+
+### Step 6 — Extra storage on Cloudflare R2 (optional, ~15 minutes, about 10 GB free)
+Without it everything keeps using Supabase Storage. With it, new **videos and voice messages** (or everything, see below)
+go to R2; Supabase stores only the address (`r2/...`). Old files stay where they are.
+1. Make a free account at <https://dash.cloudflare.com/sign-up> (one account is enough).
+2. **R2 Object Storage** → enable it (it asks for a card for identity; the free tier is 10 GB storage and no download fees) →
+   **Create bucket** → name `orbi-media` → location *Automatic* → Create. Leave it **private** (no public access).
+3. **Workers & Pages → Create → Create Worker** → name `orbi-media` → Deploy → **Edit code** → replace everything with
+   `cloudflare/worker.js` from the zip → **Deploy**.
+4. The Worker → **Settings → Bindings → Add → R2 bucket**: variable name `BUCKET`, bucket `orbi-media` → Save.
+5. The Worker → **Settings → Variables and Secrets → Add**:
+   - `SUPABASE_URL` (text) = `https://wzrbiochvwimmvmwiilx.supabase.co`
+   - `SUPABASE_KEY` (text) = your **publishable** key (the same one that is in `js/config.js`; never the secret key)
+   - `ALLOWED_ORIGINS` (text) = `https://YOUR-USERNAME.github.io`
+   - `MAX_MB` (text) = `50`
+   - `SIGNING_SECRET` (**Secret**) = any long random text (for example 40 random letters and numbers). Deploy.
+6. Copy the Worker address (like `https://orbi-media.YOUR-NAME.workers.dev`), open it once: it should say `{"ok":true,...}`.
+7. In `js/config.js` set `R2_WORKER_URL = 'https://orbi-media.YOUR-NAME.workers.dev'` and, if you want photos there too,
+   `R2_USE = 'all'` (default `'videos'`). Upload `js/config.js` again.
+- How it stays safe: before saving, showing or deleting a file, the Worker asks your Supabase database **with the person's own login**
+  (`r2_access_many` in update-3.sql) — the same folder rules as Supabase Storage. Files are only reachable through short-lived signed links.
+- Backblaze B2 is not needed; R2 has no download fees, which matters more for photos and videos.
+
+### What's new in Update 3
+**Bugs fixed**
+- Scrolling: pages (Settings, Admin, everything) scroll again by finger and by mouse wheel. Cause: `html, body {overflow-x:hidden}` +
+  `overscroll-behavior` on `body` turned the body into a scroll box that never received the scroll.
+- Private accounts: the owner, admins and moderators could see private posts and stories (a "staff can see everything" shortcut in
+  `can_see_user`, and in the stories rule). Removed: private means private until the request is accepted, for everyone. The Follow
+  button shows **Requested** until then.
+- Story row: only you and people you follow. Close friends: only people you follow (also enforced in the database; unfollowing removes them).
+- Block from a profile works like in chats. Story views are recorded once per person; one "viewed your story" notification per viewer.
+- Us › Memories showed “NaN” and “Invalid date”: dates are now read safely whether the database sends `2026-12-18` or a full timestamp; the day counter uses whole local days.
+- Admin › Reports: Remove and Suspend buttons are solid red with white text (clearly readable).
+- Login page in dark mode (computer): the orbit lines and the small cards in the illustration are clearly visible.
+- Story text stickers: drag, pinch to resize/rotate, and they land exactly where you put them (tested).
+- Feed: small thumbnails first; full photos load only when on screen and the phone is idle; far-away posts skip layout work.
+
+**Look and feel** — pop-up first, page after (Create, chat ✏️, long-press on a chat); pull-to-refresh on Home; "Update ready" bar with Refresh.
+
+**Create** — Create → Photos / Videos / Reel / Story. Each has its own posting page: pick → crop (1:1, 4:5, 4:3, 16:9, Free) → details (caption, tags) → Share.
+
+**Profile** — tabs Posts · Reels · Reshares, and Tagged only when there are tags. Tags wait for the tagged person:
+**Show / Hide / Remove** ("1 tag to review" on your profile). Saved and Archive moved to Settings. Highlight cover: pick a story or upload a picture.
+
+**Story stickers** (own designs) — clock, countdown ("I'll be there"), poll, questions, quiz, emoji slider, @mention, location, drawing pen, 8 filters.
+The owner sees every answer (**See results**). Polls, quizzes and sliders show totals to people who answered.
+
+**Messages** — the + menu has: photos, camera, location, poll (groups), chat theme, search in chat. View-once lives in the camera:
+after taking a photo choose **View once / View twice / Keep in chat** (gallery photos never get this). Chat themes: long-press (or right-click)
+the chat background → 8 presets or custom colours / your own photo. One theme per chat for everyone; the chat says who changed it.
+
+**Notifications** — real web push (likes, comments, follows, messages, story replies, tags, story answers, suggestions), a main switch +
+per-kind switches, iPhone hint. Follow requests are one row: **Follow requests (3)**. "Mou joined Orbi. You both know Rafi." only when
+there is a real link (someone new connected to a person you follow; at most 3 a week). Role notices ("You have been made admin.").
+
+**Accounts** — no quiz and no approval: sign up and you're in (admins can close sign-ups). Account switcher no longer logs anyone out:
+switching swaps saved sessions (the old way ended the session on the server, which is why you had to log in again). "Remove an account
+from this device" in Settings.
+
+**Admin** — Overview, Reports (dismiss / hide / remove / suspend 24 h / more), Users (search, filters: new, reported, staff, verified,
+private, suspended, banned), Announcements, App settings (sign-ups, largest file), Activity log, Removed. Per account: suspend, lift,
+verify badge, edit / reset profile, force private, remove a follower, roles, partner, ban, remove from app, delete for good.
+Report button on posts, stories, comments, messages and profiles.
+Roles, all enforced in the database: **Owner** (master; nobody can act on the owner; only the owner adds/removes admins) ›
+**Admin** (everything else, but not on other admins) › **Moderator** (reports, hide/remove content, suspensions up to 7 days, members only) ›
+**Member**. Suspended or banned accounts see a screen with the reason and can only log out.
+
+**Our Little Home** — uses the Orbi planet mark and exactly the Orbi lettering, with the words "Our Little Home" (the Orbi logo itself is unchanged).
+Its app icons are the Orbi icons. One clean font across the app (the decorative serif and script headings are gone).
+Us page: calm and minimal — soft colours, white space, thin-line icons, a small line mark of two people under one roof, both your photos,
+the day counter, and **Memories**: a timeline of moments with photos, a date and a note.
+
+**Storage** — voice messages are recorded at 16 kbps mono (about 120 KB a minute, roughly half). Optional Cloudflare R2 (step 6).
+
+### Choices I made (Update 3)
+- **Sign-up:** quiz and approval removed (your answer). Old waiting accounts were let in. The quiz tables stay (nothing deleted) but are unused.
+- **Chat themes:** one theme per chat for everyone (your answer).
+- **Push:** deployed `send-push` for you; the four secrets you paste yourself (the tool asks you, and secrets never pass through me or the site).
+- **Admins and moderators:** admins can name moderators; only the owner names admins. Your two current admins keep their role.
+- **Hidden content:** a hidden post/story/comment/message is seen only by its author (with a "Hidden by a moderator" label) and moderators.
+- **Tags:** the tag stays visible on the photo while pending (like Instagram); approval only decides the Tagged tab. Hide keeps it off your profile.
+- **Countdown sticker:** "I'll be there" (counted for the owner) instead of a reminder, because a reminder would need a server timer.
+- **Quiz sticker:** the right answer is saved with the story so the phone can show right/wrong instantly.
+- **R2:** videos and voice notes by default (they are the big files); photos too if you set `R2_USE = 'all'`.
+- **Stories with interactive stickers** are always saved as a 9:16 picture so sticker positions match on every screen.
+
+### How Update 3 was tested
+- Database (local Postgres 16 with Supabase's roles, v1 + update-2 + update-3): new suite `supabase/tests/behaviour4.sql` — **82 checks** (private accounts
+  for staff, story row, close friends, sign-up/closed sign-ups, owner › admin › moderator rules, suspend/ban, hide/remove, reports, announcements,
+  tags, profile tabs, stickers, themes, view twice, memories, R2 rules). Update-2 and Orbi suites re-run on v3: **all pass** (expectations changed
+  only where behaviour changed on purpose). update-3.sql runs twice without errors.
+- Browser (Chrome, phone 390×844 touch and laptop 1280×860): new v3 suite **22/22** on both; Orbi suite **33 phone / 34 desktop**; Update-2 suite
+  **34 phone / 31 desktop**; 0 console errors. Scrolling measured with real touch events and the mouse wheel.
+- Not testable here: real push delivery to phones (needs your secrets), Cloudflare R2 (needs your account), iPhone Safari.
 
 ## Code map
 

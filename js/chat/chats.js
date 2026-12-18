@@ -15,7 +15,11 @@ export default async function render(root) {
   const requestsView = location.hash.startsWith('#/chats/requests');
   root.append(topbar(requestsView
     ? { title: 'Message requests', back: '#/chats' }
-    : { title: state.me.display_name, actions: [iconBtn('edit', 'New message', newChat)] }));
+    : { title: state.me.display_name, actions: [iconBtn('edit', 'New message', (e) => menu([
+      { label: 'New message', icon: 'message', onClick: newChat },
+      { label: 'New group', icon: 'users', onClick: () => newGroupSheet((id) => go(`/chat/${id}`)) },
+      { label: 'Message requests', icon: 'inbox', onClick: () => go('/chats/requests') },
+    ], { anchor: e.currentTarget, title: 'New' }))] }));
   const notes = h('div', { class: 'notes-row', role: 'list', 'aria-label': 'Notes' });
   const reqLink = h('a', { class: 'req-link', href: '#/chats/requests', hidden: true });
   const head = h('div', { class: 'chats-head' }, h('h2', null, 'Messages'), reqLink);
@@ -123,9 +127,6 @@ export default async function render(root) {
 
   function newChat() {
     sheet((close) => h('div', null,
-      h('div', { class: 'menu' }, h('button', { type: 'button', onclick: () => { close(); newGroupSheet((id) => go(`/chat/${id}`)); } },
-        icon('users'), 'New group')),
-      h('p', { class: 'section-title' }, 'Message someone'),
       memberPicker({
         single: true,
         onPick: async ([p]) => {

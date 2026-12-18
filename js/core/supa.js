@@ -26,6 +26,7 @@ export function friendlyError(err) {
   }
   const map = [
     [/Invalid login credentials/i, 'That email and password do not match.'],
+    [/Sign-ups are closed|Database error saving new user/i, 'New sign-ups are closed right now. Please try again later.'],
     [/Email not confirmed/i, 'Please confirm your email first (check your inbox).'],
     [/User already registered/i, 'There is already an account with this email. Try logging in.'],
     [/Password should be at least/i, 'Your password needs at least 8 characters.'],

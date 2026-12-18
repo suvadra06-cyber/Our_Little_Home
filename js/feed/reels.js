@@ -14,7 +14,7 @@ export default async function render(root, params) {
   const list = h('div', { class: 'reels', role: 'feed', 'aria-label': 'Reels' });
   const back = h('a', { class: 'icon-btn reels-back', href: '#/', 'aria-label': 'Back to home' }, icon('back'));
   const title = h('h1', { class: 'reels-title' }, 'Reels');
-  root.append(h('div', { class: 'reels-top' }, back, title, h('a', { class: 'icon-btn', href: '#/new', 'aria-label': 'Create a reel' }, icon('camera'))), list);
+  root.append(h('div', { class: 'reels-top' }, back, title, h('a', { class: 'icon-btn', href: '#/new/reel', 'aria-label': 'Create a reel' }, icon('camera'))), list);
   const status = h('div', { class: 'reels-status' }, spinner());
   list.append(status);
 
@@ -50,7 +50,7 @@ export default async function render(root, params) {
       const firstPage = !list.querySelector('.reel');
       add.forEach(p => { seen.add(p.id); posts.push(p); status.before(reel(p)); });
       if (firstPage) list.scrollTop = 0;                 // always start on the first reel
-      if (!posts.length) status.replaceChildren(empty('reels', 'No reels yet', 'Share a short video as a reel and it shows up here.', h('a', { class: 'btn primary', href: '#/new' }, 'Create a reel')));
+      if (!posts.length) status.replaceChildren(empty('reels', 'No reels yet', 'Share a short video as a reel and it shows up here.', h('a', { class: 'btn primary', href: '#/new/reel' }, 'Create a reel')));
       else status.replaceChildren(done ? h('p', { class: 'end-note' }, "That's all the reels for now.") : '');
     } catch (e) { status.replaceChildren(errorBox(e, () => { loading = false; more(); })); }
     finally { loading = false; }

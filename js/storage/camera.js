@@ -25,7 +25,11 @@ export function showBlocked(anchor, kind) {
 
 const hasCamera = () => !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
 
-export function takePhoto() {
+/**
+ * opts.viewChoice: after taking a photo, choose View once / View twice / Keep in chat.
+ * The choice is put on the File as file.views (1, 2 or 0). Photos from the gallery never get it.
+ */
+export function takePhoto(opts = {}) {
   if (!hasCamera()) return pickFiles({ capture: 'environment' }).then(f => f[0] || null);
 
   return new Promise((resolve) => {
@@ -115,17 +119,32 @@ export function takePhoto() {
       stage.replaceChildren(c);
       animate(c, [{ opacity: .4, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 180 });
       flipBtn.hidden = true;
-      const use = h('button', { type: 'button', class: 'btn primary' }, 'Use photo');
+      let views = 0;
+      const use = h('button', { type: 'button', class: 'btn primary' }, opts.viewChoice ? 'Send' : 'Use photo');
       use.onclick = async () => {
         use.disabled = true;
         const blob = await blobReady;
         if (!blob) { use.disabled = false; return; }
         shot = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+        shot.views = views;
         finish(shot);
       };
-      bottom.replaceChildren(
-        h('button', { type: 'button', class: 'btn', onclick: () => { shot = null; start(); } }, 'Retake'),
-        use);
+      const retake = h('button', { type: 'button', class: 'btn', onclick: () => { shot = null; start(); } }, 'Retake');
+      if (opts.viewChoice) {
+        // 1 = view once · 2 = view twice · 0 = keep in chat (a normal photo)
+        const choices = [[1, 'once', 'View once'], [2, 'twice', 'View twice'], [0, 'infinity', 'Keep in chat']];
+        const seg = h('div', { class: 'view-choice', role: 'radiogroup', 'aria-label': 'How many times it can be opened' },
+          choices.map(([n, ic, label]) => {
+            const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(n === views), class: 'vc', dataset: { n } },
+              n === 2 ? h('span', { class: 'vc-two', 'aria-hidden': 'true' }, '2') : icon(ic), h('span', null, label));
+            b.onclick = () => { views = n; seg.querySelectorAll('.vc').forEach(x => x.setAttribute('aria-checked', String(Number(x.dataset.n) === n))); };
+            return b;
+          }));
+        bottom.classList.add('with-choice');
+        bottom.replaceChildren(seg, h('div', { class: 'cam-actions' }, retake, use));
+      } else {
+        bottom.replaceChildren(retake, use);
+      }
       use.focus();
     }
 
@@ -144,6 +163,7 @@ export function takePhoto() {
       await animate(root, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' });
       root.remove();
       prevFocus?.focus?.();
+      bottom.classList.remove('with-choice');
       resolve(file);
     }
 

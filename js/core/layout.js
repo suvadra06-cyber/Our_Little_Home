@@ -26,7 +26,7 @@ export function buildSidenav() {
     item('#/notifications', 'notifications', 'heart', 'Notifications', { badge: notifBadge }),
     item('#/new', 'new', 'plus', 'Create'),
     item('#/albums', 'albums', 'album', 'Albums'),
-    me?.is_admin ? item('#/admin', 'admin', 'shield', 'Admin') : null,
+    me?.is_moderator || me?.is_admin ? item('#/admin', 'admin', 'shield', 'Admin') : null,
     item('#/profile', 'profile', null, 'Profile', { custom: h('span', { class: 'side-avatar' }, avatar(me, 26)) }),
     h('div', { class: 'side-spacer' }),
     item('#/settings', 'settings', 'settings', 'Settings'),
@@ -38,6 +38,8 @@ export function buildSidenav() {
   };
   setBadges(state.unread);
   offUnread?.(); offUnread = on('unread', setBadges);
+  // "Create" opens a small pop-up first (Photos · Videos · Reel · Story).
+  import('../feed/create-menu.js').then(m => m.bindCreateButtons()).catch(() => {});
 }
 
 /** Marks the current page in the tab bar and side menu. */

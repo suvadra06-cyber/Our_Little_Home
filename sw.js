@@ -3,7 +3,7 @@
 //  • Photos (signed storage URLs) are cached by file path, so each photo is
 //    downloaded only once even though its signed link changes.
 //  • Everything else (database, auth, realtime) always goes to the network.
-const VERSION = 'orbi-v2.1.0';
+const VERSION = 'orbi-v3.0.1';
 const SHELL_CACHE = `shell-${VERSION}`;
 const PHOTO_CACHE = 'photos-v1';
 const CDN_CACHE = 'cdn-v1';
@@ -16,10 +16,19 @@ const SHELL = [
   'manifest.webmanifest',
   'manifest-olh.webmanifest',
   'css/app.css',
-  'js/app.js',
-  'js/config.js',
+  'assets/icons/orbi/favicon.svg',
+  'assets/icons/orbi/icon-32.png',
+  'assets/icons/orbi/icon-192.png',
+  'assets/icons/orbi/apple-touch-icon.png',
+  'assets/icons/orbi/badge-72.png',
+  'assets/icons/favicon.svg',
+  'assets/icons/icon-32.png',
+  'assets/icons/icon-192.png',
+  'assets/icons/apple-touch-icon.png',
+  'assets/icons/badge-72.png',
   'js/admin/admin.js',
   'js/albums/albums.js',
+  'js/app.js',
   'js/auth/accounts.js',
   'js/auth/auth.js',
   'js/auth/gate.js',
@@ -27,14 +36,17 @@ const SHELL = [
   'js/chat/conversations.js',
   'js/chat/dock.js',
   'js/chat/share-sheet.js',
+  'js/chat/themes.js',
   'js/chat/thread.js',
   'js/chat/voice.js',
+  'js/config.js',
   'js/core/anim.js',
   'js/core/brand.js',
   'js/core/emoji-data.js',
   'js/core/emoji-picker.js',
   'js/core/fx.js',
   'js/core/layout.js',
+  'js/core/pull.js',
   'js/core/realtime.js',
   'js/core/router.js',
   'js/core/settings-store.js',
@@ -42,6 +54,8 @@ const SHELL = [
   'js/core/supa.js',
   'js/core/ui.js',
   'js/feed/compose.js',
+  'js/feed/create-menu.js',
+  'js/feed/cropper.js',
   'js/feed/feed.js',
   'js/feed/memories.js',
   'js/feed/post-card.js',
@@ -62,17 +76,8 @@ const SHELL = [
   'js/storage/media.js',
   'js/stories/stories.js',
   'js/stories/story-editor.js',
+  'js/stories/story-stickers.js',
   'js/us/us.js',
-  'assets/icons/orbi/favicon.svg',
-  'assets/icons/orbi/icon-32.png',
-  'assets/icons/orbi/icon-192.png',
-  'assets/icons/orbi/apple-touch-icon.png',
-  'assets/icons/orbi/badge-72.png',
-  'assets/icons/favicon.svg',
-  'assets/icons/icon-32.png',
-  'assets/icons/icon-192.png',
-  'assets/icons/apple-touch-icon.png',
-  'assets/icons/badge-72.png',
 ];
 
 self.addEventListener('install', (event) => {

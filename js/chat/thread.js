@@ -12,11 +12,12 @@ import { state, on, cachedProfile, getProfiles } from '../core/store.js';
 import { privateChannel, refreshBadges } from '../core/realtime.js';
 import { h, icon, iconBtn, popover, spinner, errorBox, empty, confirmDialog, toast, toastError, shortTime, dayLabel, debounce, autoGrow, personLink, sheet, menu, busy } from '../core/ui.js';
 import { animate, popIn, popOut, removeAnimated } from '../core/anim.js';
-import { avatar, mediaImg, lightbox, pickFiles, uploadPhotos, uploadBlob, removeFiles, signedUrl } from '../storage/media.js';
+import { avatar, mediaImg, lightbox, pickFiles, uploadPhotos, uploadBlob, newPath, removeFiles, signedUrl } from '../storage/media.js';
 import { takePhoto } from '../storage/camera.js';
 import { openEmojiPicker } from '../core/emoji-picker.js';
 import { ensureMic, Recorder, voicePlayer, fmt, MAX_SECONDS } from './voice.js';
 import { loadConversations, convTitle, convAvatar, others, forgetConversations } from './conversations.js';
+import { applyTheme, themePicker } from './themes.js';
 
 const PAGE = 40;
 const QUICK = ['❤️', '😂', '😮', '😢', '👍'];
@@ -67,6 +68,8 @@ export default async function render(root, { id, embedded = false, onClose } = {
       !conv.is_group && other ? { label: 'View profile', icon: 'user', onClick: () => { location.hash = `#/profile/${other.id}`; } } : null,
       pins.length ? { label: `Pinned messages (${pins.length})`, icon: 'pin', onClick: () => showPins() } : null,
       conv.is_group ? { label: 'Create a poll', icon: 'chart', onClick: pollSheet } : null,
+      { label: 'Chat theme', icon: 'palette', onClick: () => openThemes(anchor) },
+      !conv.is_group && other ? { label: 'Report', icon: 'flag', onClick: async () => { const { reportDialog } = await import('../profile/help.js'); reportDialog({ kind: 'person', target_user: other.id }); } } : null,
       { label: 'Delete chat', icon: 'trash', danger: true, onClick: async () => {
         if (!(await confirmDialog('Delete this chat?', { ok: 'Delete', danger: true, detail: "It's deleted only for you. If someone writes again, the chat comes back without the old messages." }))) return;
         try { await rpc('clear_conversation', { p_conv: id }); forgetConversations(); toast('Chat deleted'); goBack(); if (!embedded) location.hash = '#/chats'; }
@@ -87,11 +90,18 @@ export default async function render(root, { id, embedded = false, onClose } = {
   const sendBtn = h('button', { type: 'submit', class: 'send-btn', 'aria-label': 'Send', hidden: true }, icon('send'));
   const micBtn = h('button', { type: 'button', class: 'mic-btn', 'aria-label': matchMedia('(pointer: fine)').matches ? 'Record a voice message' : 'Hold to record a voice message' }, icon('mic'));
   const emojiBtn = iconBtn('smile', 'Emoji', () => openEmojiPicker(emojiBtn, insertText, { keepOpen: true }));
-  const cameraBtn = iconBtn('camera', 'Take a photo', async () => { const f = await takePhoto(); if (f) sendFiles([f]); });
-  const photoBtn = iconBtn('image', 'Send photos', async () => sendFiles((await pickFiles({ multiple: true })).slice(0, 10)));
-  const plusBtn = iconBtn('plus', 'More: view-once photo, poll', (e) => menu([
-    { label: 'View-once photo', icon: 'once', onClick: sendViewOnce },
+  // Camera: after taking the photo you choose View once, View twice or Keep in chat.
+  const fromCamera = async () => { const f = await takePhoto({ viewChoice: true }); if (!f) return; if (f.views) sendViewOnce(f, f.views); else sendFiles([f]); };
+  const fromGallery = async () => sendFiles((await pickFiles({ multiple: true })).slice(0, 10));
+  const cameraBtn = iconBtn('camera', 'Take a photo', fromCamera);
+  const photoBtn = iconBtn('image', 'Send photos', fromGallery);
+  const plusBtn = iconBtn('plus', 'More', (e) => menu([
+    { label: 'Photos from gallery', icon: 'image', onClick: fromGallery },
+    { label: 'Camera', icon: 'camera', onClick: fromCamera },
+    { label: 'Share my location', icon: 'globe', onClick: sendLocation },
     conv.is_group ? { label: 'Poll', icon: 'chart', onClick: pollSheet } : null,
+    { label: 'Chat theme', icon: 'palette', onClick: () => openThemes(plusBtn) },
+    { label: 'Search in chat', icon: 'search', onClick: searchInChat },
   ].filter(Boolean), { anchor: e.currentTarget, title: 'Send' }));
   const recBar = h('div', { class: 'rec-bar', hidden: true, 'aria-live': 'polite' });
   const form = h('form', { onsubmit: (e) => { e.preventDefault(); sendText(); } }, plusBtn, emojiBtn, cameraBtn, photoBtn, ta, recBar, sendBtn, micBtn);
@@ -133,6 +143,55 @@ export default async function render(root, { id, embedded = false, onClose } = {
   wrap.replaceChildren(header, pinBar, list, requestBar || '', composer);
   list.append(topSentinel);
 
+  // ---------- theme (same for everyone in the chat) ----------
+  const loadTheme = async () => {
+    try {
+      const row = await q(() => sb.from('conversations').select('theme').eq('id', id).maybeSingle());
+      conv.theme = row?.theme || null; applyTheme(wrap, conv.theme);
+    } catch {}
+  };
+  loadTheme();
+  function openThemes(at) { themePicker(at, conv, (t) => applyTheme(wrap, t)); }
+  // Long-press (touch) or right-click on the empty chat background opens the theme picker.
+  {
+    let t = null, sx = 0, sy = 0;
+    const onBackground = (e) => e.target === list || e.target.classList?.contains('day-sep') || e.target.classList?.contains('empty');
+    list.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' || !onBackground(e)) return;
+      sx = e.clientX; sy = e.clientY;
+      t = setTimeout(() => { t = null; navigator.vibrate?.(8); openThemes({ x: sx, y: sy }); }, 520);
+    });
+    const cancel = (e) => { if (t && (!e || e.type !== 'pointermove' || Math.hypot(e.clientX - sx, e.clientY - sy) > 10)) { clearTimeout(t); t = null; } };
+    list.addEventListener('pointermove', cancel); list.addEventListener('pointerup', () => cancel()); list.addEventListener('pointercancel', () => cancel());
+    list.addEventListener('scroll', () => cancel(), { passive: true });
+    list.addEventListener('contextmenu', (e) => { if (!onBackground(e)) return; e.preventDefault(); openThemes({ x: e.clientX, y: e.clientY }); });
+  }
+
+  async function sendLocation() {
+    if (!navigator.geolocation) return toast("Location isn't available on this device.");
+    toast('Finding your location…');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const { latitude: la, longitude: lo } = pos.coords;
+      ta.value = `📍 My location: https://maps.google.com/?q=${la.toFixed(5)},${lo.toFixed(5)}`;
+      sendText();
+    }, (err) => toast(err.code === 1 ? 'Location permission was not given.' : "Couldn't find your location."), { enableHighAccuracy: true, timeout: 12000 });
+  }
+
+  function searchInChat() {
+    sheet((close) => {
+      const inp = h('input', { class: 'input', type: 'search', placeholder: 'Search messages', autofocus: true, 'aria-label': 'Search messages' });
+      const res = h('div', { class: 'menu', role: 'list' });
+      inp.addEventListener('input', debounce(() => {
+        const t = inp.value.trim().toLowerCase();
+        const hits = t.length < 2 ? [] : order.map(x => msgs.get(x)).filter(m => m?.body?.toLowerCase().includes(t)).slice(-30).reverse();
+        res.replaceChildren(...hits.map(m => h('button', { type: 'button', onclick: () => { close(); m._el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); m._el?.classList.add('flash'); setTimeout(() => m._el?.classList.remove('flash'), 900); } },
+          h('span', { class: 'grow ellipsis' }, `${nameOf(m.sender_id)}: ${m.body}`), h('span', { class: 'muted small' }, shortTime(m.created_at)))));
+        if (t.length >= 2 && !hits.length) res.append(h('p', { class: 'muted small', style: { padding: '8px 12px' } }, 'No messages found (only loaded messages are searched).'));
+      }, 150));
+      return h('div', { class: 'sheet-body' }, inp, res);
+    }, { title: 'Search in chat' });
+  }
+
   const syncButtons = () => { const has = !!ta.value.trim(); sendBtn.hidden = !has; micBtn.hidden = has || !!rec; };
   ta.addEventListener('input', () => { syncButtons(); sendTyping(); });
   ta.addEventListener('keydown', (e) => {
@@ -159,6 +218,8 @@ export default async function render(root, { id, embedded = false, onClose } = {
     const old = msgs.get(m.id);
     const merged = { reactions: {}, ...old, ...m };
     if (!local && old?._status) merged._status = 'sent';
+    // Views only go up: a slower, older reload must not bring back a view that was already used.
+    if (old?.once && m.once && (old.once.my_views || 0) > (m.once.my_views || 0)) merged.once = { ...m.once, my_views: old.once.my_views, opened_by_me: old.once.opened_by_me };
     msgs.set(m.id, merged);
     if (!old) { order.push(m.id); sortOrder(); }
     return merged;
@@ -240,6 +301,10 @@ export default async function render(root, { id, embedded = false, onClose } = {
 
   function msgEl(m, showSender, reuseVoice) {
     const mine = m.sender_id === me;
+    if (m.kind === 'event') {
+      const ev = h('div', { class: 'msg-event', dataset: { id: m.id } }, icon('palette'), h('span', null, `${nameOf(m.sender_id)} ${m.body}`));
+      return ev;
+    }
     const el = h('div', {
       class: `msg ${mine ? 'mine' : ''} ${m._status === 'pending' ? 'pending' : ''}`, tabindex: '0', dataset: { id: m.id },
       'aria-label': `${nameOf(m.sender_id)} at ${shortTime(m.created_at)}: ${m.body || (m.audio_path || m._localAudio ? 'voice message' : 'photo')}. Press Enter for options.`,
@@ -271,6 +336,7 @@ export default async function render(root, { id, embedded = false, onClose } = {
       img.addEventListener('click', () => !m._localUrl && lightbox({ path: m.image_path, thumb: m.image_thumb, blur: m.image_blur }, 'Photo'));
       bubble = h('div', { class: 'bubble photo' }, img, m.body ? h('div', { class: 'cap' }, linkify(m.body)) : null);
     } else bubble = h('div', { class: 'bubble' }, linkify(m.body));
+    if (m.hidden) { bubble.classList.add('hidden-mod'); bubble.append(h('div', { class: 'hidden-note' }, icon('eyeOff'), 'Hidden by a moderator')); }
     if (m._progress != null && m._status === 'pending') bubble.append(h('div', { class: 'progress upload-bar' }, h('i', { style: { transform: `scaleX(${m._progress})` } })));
     body.append(bubble);
 
@@ -291,7 +357,7 @@ export default async function render(root, { id, embedded = false, onClose } = {
   /** "Sent ✓" / "Seen ✓✓" under my latest delivered message. */
   function updateTicks() {
     list.querySelectorAll('.tick.status').forEach(t => t.remove());
-    const lastMine = [...order].reverse().map(x => msgs.get(x)).find(m => m && m.sender_id === me && !/pending|failed/.test(m._status || ''));
+    const lastMine = [...order].reverse().map(x => msgs.get(x)).find(m => m && m.sender_id === me && m.kind !== 'event' && !/pending|failed/.test(m._status || ''));
     if (!lastMine?._el) return;
     const othersIds = conv.members.map(x => x.id).filter(x => x !== me);
     const seenBy = othersIds.filter(uid => readAt.get(uid) && new Date(readAt.get(uid)) >= new Date(lastMine.created_at));
@@ -371,6 +437,7 @@ export default async function render(root, { id, embedded = false, onClose } = {
         h('button', { type: 'button', role: 'menuitem', onclick: () => { close(); pin(m, !m.pinned); } }, icon('pin'), m.pinned ? 'Unpin' : 'Pin'),
         m.body ? h('button', { type: 'button', role: 'menuitem', onclick: () => { close(); copy(m.body); } }, icon('copy'), 'Copy') : null,
         h('button', { type: 'button', role: 'menuitem', onclick: () => { close(); hideForMe(m); } }, icon('trash'), 'Delete for me'),
+        !mine ? h('button', { type: 'button', role: 'menuitem', onclick: async () => { close(); const { reportDialog } = await import('../profile/help.js'); reportDialog({ kind: 'message', target_user: m.sender_id, target_message: m.id }); } }, icon('flag'), 'Report') : null,
         mine ? h('button', { type: 'button', role: 'menuitem', class: 'danger', onclick: () => { close(); unsend(m); } }, icon('undo'), 'Unsend for everyone') : null)),
     { label: 'Message options', align: mine ? 'end' : 'start' });
   }
@@ -557,22 +624,29 @@ export default async function render(root, { id, embedded = false, onClose } = {
 
   function onceEl(m, mine) {
     const once = m.once || {};
-    if (m._localUrl) return h('div', { class: 'bubble once' }, icon('once'), h('span', null, 'Sending view-once photo…'));
-    if (mine) return h('div', { class: 'bubble once' }, icon('once'), h('span', null, once.open_count ? 'Opened' : 'View-once photo'));
-    if (once.opened_by_me) return h('div', { class: 'bubble once opened' }, icon('once'), h('span', null, 'Opened'));
-    const b = h('button', { type: 'button', class: 'bubble once tap' }, icon('once'), h('span', null, 'Tap to view photo'));
+    const max = once.max_views || m._views || 1;
+    const kindLabel = max === 2 ? 'View-twice photo' : 'View-once photo';
+    const ic = () => (max === 2 ? h('span', { class: 'once-two', 'aria-hidden': 'true' }, '2') : icon('once'));
+    if (m._localUrl) return h('div', { class: 'bubble once' }, ic(), h('span', null, `Sending ${kindLabel.toLowerCase()}…`));
+    if (mine) return h('div', { class: 'bubble once' }, ic(), h('span', null, once.open_count ? `${kindLabel} · opened` : kindLabel));
+    if (once.opened_by_me) return h('div', { class: 'bubble once opened' }, ic(), h('span', null, 'Opened'));
+    const left = max - (once.my_views || 0);
+    const b = h('button', { type: 'button', class: 'bubble once tap' }, ic(), h('span', null, max === 2 ? `Tap to view · ${left} ${left === 1 ? 'view' : 'views'} left` : 'Tap to view photo'));
     b.onclick = async (e) => {
       e.stopPropagation();
-      if (!(await confirmDialog('Open this photo?', { ok: 'Open', detail: 'You can see it only once. After you close it, it’s gone.' }))) return;
+      if (!(await confirmDialog('Open this photo?', { ok: 'Open', detail: left > 1 ? 'You can open it twice. After the second time, it’s gone.' : 'After you close it, it’s gone.' }))) return;
       try {
         const ph = await rpc('open_view_once', { p_message: m.id });
-        m.once = { ...once, opened_by_me: true };
+        const cur = msgs.get(m.id) || m;
+        const nowViews = Math.max(max - (ph.views_left ?? 0), (cur.once?.my_views || 0) + 1);   // the server's count wins
+        cur.once = { ...(cur.once || once), max_views: max, my_views: nowViews, opened_by_me: nowViews >= max };
+        m = cur;
         refreshOne(m);
         const url = await signedUrl(ph.path);
         const view = h('div', { class: 'lightbox once-view', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'View-once photo' },
           h('img', { src: url, alt: 'View-once photo', draggable: false }),
           h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close photo', onclick: () => view.remove() }, icon('close')),
-          h('p', { class: 'once-note' }, 'View once · close to finish'));
+          h('p', { class: 'once-note' }, ph.views_left ? 'You can open it one more time' : 'Last view · close to finish'));
         view.addEventListener('contextmenu', (ev) => ev.preventDefault());
         window.addEventListener('olh:navigate', () => view.remove(), { once: true });
         document.body.append(view);
@@ -582,20 +656,20 @@ export default async function render(root, { id, embedded = false, onClose } = {
     return b;
   }
 
-  async function sendViewOnce() {
-    const [file] = await pickFiles();
+  /** A photo from the camera that can be opened once (1) or twice (2). */
+  async function sendViewOnce(file, views = 1) {
     if (!file) return;
     const mid = crypto.randomUUID();
-    const m = upsert({ id: mid, conversation_id: id, sender_id: me, body: '', view_once: true, reply_to: replyTo?.id ?? null,
+    const m = upsert({ id: mid, conversation_id: id, sender_id: me, body: '', view_once: true, reply_to: replyTo?.id ?? null, _views: views,
       created_at: new Date().toISOString(), _status: 'pending', _localUrl: URL.createObjectURL(file) }, { local: true });
     setReply(null);
     appendOne(m);
     let up;
     try {
       [up] = await uploadPhotos([file], `chat/${id}/${me}`);
-      const at = await rpc('send_view_once', { p_conv: id, p_id: mid, p_path: up.path, p_thumb: up.thumb_path, p_blur: up.blur, p_w: up.width, p_h: up.height, p_reply_to: m.reply_to });
+      const at = await rpc('send_view_once', { p_conv: id, p_id: mid, p_path: up.path, p_thumb: up.thumb_path, p_blur: up.blur, p_w: up.width, p_h: up.height, p_reply_to: m.reply_to, p_max_views: views });
       URL.revokeObjectURL(m._localUrl); delete m._localUrl;
-      Object.assign(m, { created_at: at, _status: 'sent', once: { open_count: 0 } });
+      Object.assign(m, { created_at: at, _status: 'sent', once: { open_count: 0, max_views: views } });
       refreshOne(m);
     } catch (e) {
       if (up) removeFiles([up.path, up.thumb_path]);
@@ -679,7 +753,7 @@ export default async function render(root, { id, embedded = false, onClose } = {
 
   async function uploadVoice(m) {
     const v = m._voice;
-    const path = `chat/${id}/${me}/${crypto.randomUUID()}.${v.ext}`;
+    const path = newPath(`chat/${id}/${me}`, v.blob.type ? v.blob : new Blob([v.blob], { type: `audio/${v.ext === 'm4a' ? 'mp4' : v.ext}` }));
     try {
       await uploadBlob(path, v.blob);
       m.audio_path = path;
@@ -785,6 +859,7 @@ export default async function render(root, { id, embedded = false, onClose } = {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${id}` }, ({ new: row }) => {
         if (row.deleted_at) return;
         // Polls, view-once photos, shared posts and story replies need their extra details.
+        if (row.kind === 'event') loadTheme();
         if (row.kind === 'poll' || row.view_once || row.shared_post_id || row.story_id) { resync(); if (row.sender_id !== me) markRead(); return; }
         const existed = msgs.has(row.id);
         const keep = msgs.get(row.id);

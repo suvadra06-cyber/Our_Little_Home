@@ -1,5 +1,6 @@
 // Photos: compress in the browser, upload with progress, show through signed URLs.
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, MEDIA_BUCKET, PHOTO } from '../config.js';
+import * as CONFIG from '../config.js';
 import { sb, accessToken, AppError } from '../core/supa.js';
 import { h, icon, iconBtn } from '../core/ui.js';
 
@@ -78,21 +79,43 @@ export async function compressPhoto(file, { maxSide = PHOTO.maxSide, targetBytes
 // 2. Upload (XHR so we can report progress)
 // ===========================================================================
 const VIDEO_EXT = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'mp4' };
-const ext = (blob) => (blob.type === 'image/webp' ? 'webp' : VIDEO_EXT[blob.type] || (/^video\//.test(blob.type) ? 'mp4' : 'jpg'));
-export const newPath = (folder, blob, suffix = '') => `${folder}/${crypto.randomUUID()}${suffix}.${ext(blob)}`;
+const AUDIO_EXT = { webm: 'webm', ogg: 'ogg', mp4: 'm4a', aac: 'aac', mpeg: 'mp3' };
+const ext = (blob) => {
+  const t = (blob.type || '').split(';')[0];
+  if (t === 'image/webp') return 'webp';
+  if (VIDEO_EXT[t]) return VIDEO_EXT[t];
+  if (/^video\//.test(t)) return 'mp4';
+  if (/^audio\//.test(t)) return AUDIO_EXT[t.split('/')[1]] || 'webm';
+  return 'jpg';
+};
+// ---- Where a new file goes: Supabase Storage, or Cloudflare R2 (paths start with "r2/") ----
+const R2_URL = (CONFIG.R2_WORKER_URL || '').replace(/\/+$/, '');
+const useR2 = (blob) => !!R2_URL && (CONFIG.R2_USE === 'all' || /^(video|audio)\//.test(blob?.type || ''));
+export const isR2 = (path) => typeof path === 'string' && path.startsWith('r2/');
+export const newPath = (folder, blob, suffix = '') => `${useR2(blob) ? 'r2/' : ''}${folder}/${crypto.randomUUID()}${suffix}.${ext(blob)}`;
+/** Same storage as another file (thumbnails and posters sit next to their photo or video). */
+const sibling = (path, suffix, blob) => path.replace(/\.(\w+)$/, `${suffix}.${ext(blob)}`);
 
 /** Uploads one blob to a path in the media bucket. onProgress(0..1). */
 export async function uploadBlob(path, blob, onProgress) {
   const token = await accessToken();
   if (!token) throw new AppError('Please log in again.');
+  if (isR2(path) && !R2_URL) throw new AppError('Extra storage is not set up.');
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${SUPABASE_URL}/storage/v1/object/${MEDIA_BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}`);
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.setRequestHeader('apikey', SUPABASE_PUBLISHABLE_KEY);
-    xhr.setRequestHeader('Content-Type', blob.type);
-    xhr.setRequestHeader('cache-control', 'max-age=31536000');
-    xhr.setRequestHeader('x-upsert', 'false');
+    const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
+    if (isR2(path)) {
+      xhr.open('PUT', `${R2_URL}/o/${enc(path.slice(3))}`);
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('Content-Type', blob.type);
+    } else {
+      xhr.open('POST', `${SUPABASE_URL}/storage/v1/object/${MEDIA_BUCKET}/${enc(path)}`);
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('apikey', SUPABASE_PUBLISHABLE_KEY);
+      xhr.setRequestHeader('Content-Type', blob.type);
+      xhr.setRequestHeader('cache-control', 'max-age=31536000');
+      xhr.setRequestHeader('x-upsert', 'false');
+    }
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) { onProgress?.(1); resolve(path); }
@@ -130,7 +153,7 @@ export async function uploadPhotos(files, folder, onProgress = () => {}) {
     for (let i = 0; i < prepared.length; i++) {
       const p = prepared[i];
       const path = newPath(folder, p.full);
-      const thumbPath = path.replace(/\.(\w+)$/, '_t.$1');
+      const thumbPath = sibling(path, '_t', p.thumb);
       onProgress(0.25 + (done / total) * 0.75, `Uploading ${i + 1} of ${prepared.length}…`);
       await uploadBlob(path, p.full, (f) => onProgress(0.25 + ((done + f * p.full.size) / total) * 0.75, `Uploading ${i + 1} of ${prepared.length}…`));
       uploaded.push(path); done += p.full.size;
@@ -177,7 +200,7 @@ export async function uploadVideo(file, folder, onProgress = () => {}) {
   const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
   const blob = file.type ? file : new Blob([file], { type });
   const path = newPath(folder, blob);
-  const posterPath = info.poster ? path.replace(/\.(\w+)$/, '_p.' + ext(info.poster)) : null;
+  const posterPath = info.poster ? sibling(path, '_p', info.poster) : null;
   const done = [];
   try {
     await uploadBlob(path, blob, (f) => onProgress(0.05 + f * 0.9, 'Uploading video…'));
@@ -193,7 +216,14 @@ export async function uploadVideo(file, folder, onProgress = () => {}) {
 export async function removeFiles(paths) {
   const list = (paths || []).filter(Boolean);
   if (!list.length) return;
-  try { await sb.storage.from(MEDIA_BUCKET).remove(list); } catch (e) { console.warn('cleanup failed', e); }
+  const r2 = list.filter(isR2), local = list.filter(p => !isR2(p));
+  try { if (local.length) await sb.storage.from(MEDIA_BUCKET).remove(local); } catch (e) { console.warn('cleanup failed', e); }
+  if (r2.length && R2_URL) {
+    try {
+      const token = await accessToken();
+      await fetch(`${R2_URL}/delete`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: r2.map(p => p.slice(3)) }) });
+    } catch (e) { console.warn('cleanup failed', e); }
+  }
   list.forEach(p => signedCache.delete(p));
 }
 
@@ -221,13 +251,25 @@ function persist() {
 
 let queue = new Map();                  // path -> [resolve, reject][]
 let flushTimer;
+/** Signed addresses for files on R2, from the Worker (it checks my login and the same folder rules). */
+async function signR2(chunk) {
+  if (!R2_URL) return { data: chunk.map(p => ({ path: p, error: 'Extra storage is not set up' })) };
+  const token = await accessToken();
+  const res = await fetch(`${R2_URL}/sign`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keys: chunk.map(p => p.slice(3)), ttl: TTL }) });
+  if (!res.ok) throw new Error(`R2 ${res.status}`);
+  const { urls = {} } = await res.json();
+  return { data: chunk.map(p => ({ path: p, signedUrl: urls[p.slice(3)] || null, error: urls[p.slice(3)] ? null : 'not found' })) };
+}
+
 async function flush() {
   const batch = queue; queue = new Map(); flushTimer = null;
-  const paths = [...batch.keys()];
-  for (let i = 0; i < paths.length; i += 100) {
+  const all = [...batch.keys()];
+  const groups = [all.filter(p => !isR2(p)), all.filter(isR2)];
+  for (const paths of groups) for (let i = 0; i < paths.length; i += 100) {
     const chunk = paths.slice(i, i + 100);
     try {
-      const { data, error } = await sb.storage.from(MEDIA_BUCKET).createSignedUrls(chunk, TTL);
+      const { data, error } = isR2(chunk[0]) ? await signR2(chunk) : await sb.storage.from(MEDIA_BUCKET).createSignedUrls(chunk, TTL);
       if (error) throw error;
       const byPath = new Map((data || []).map(d => [d.path, d]));
       for (const p of chunk) {
@@ -265,6 +307,14 @@ const io = 'IntersectionObserver' in window
       for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); e.target._load?.(); }
     }, { rootMargin: '600px 0px' })
   : null;
+// Full-size photos load only when they are (almost) on screen, and when the browser is idle,
+// so scrolling stays smooth: the small thumbnail is shown until then.
+const idle = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 400 }) : (fn) => setTimeout(fn, 60);
+const fullIo = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) { fullIo.unobserve(e.target); const f = e.target._full; e.target._full = null; if (f) idle(f); }
+    }, { rootMargin: '120px 0px' })
+  : null;
 
 /**
  * <div class="media"> with a blurred placeholder that fades into the real photo.
@@ -279,10 +329,22 @@ export function mediaImg({ path, thumb, blur, alt = '', ratio, eager = false, co
   const src = preferThumb ? (thumb || path) : path;
   box._load = async () => {
     try {
-      // Show the thumbnail first for big photos, then swap to the full one.
+      // Show the small thumbnail first, then swap to the full photo once it is on screen.
       if (!preferThumb && thumb && !signedCache.get(path)) {
         const t = await signedUrl(thumb);
         if (!img.src) img.src = t;
+        if (!eager && fullIo) {
+          box._full = async () => {
+            try {
+              const url = await signedUrl(src);
+              const pre = new Image(); pre.decoding = 'async'; pre.src = url;
+              await pre.decode().catch(() => {});
+              img.src = url;
+            } catch {}
+          };
+          fullIo.observe(box);
+          return;
+        }
       }
       const url = await signedUrl(src);
       img.src = url;
