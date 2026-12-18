@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Our Little Home — connection settings. This is the only file you edit.
+// Orbi / Our Little Home — connection settings. This is the only file you edit.
 //
 // The publishable key is meant to be public (it only works together with the
 // Row Level Security rules in supabase.sql). NEVER put a "secret" or
@@ -19,3 +19,8 @@ export const PHOTO = {
   maxPostPhotos: 10,
   maxInputBytes: 40_000_000,
 };
+
+// Web push (notifications when the app is closed). Paste the PUBLIC key from
+//   npx web-push generate-vapid-keys
+// The PRIVATE key goes only into the Edge Function secrets, never here. Leave empty to switch push off.
+export const VAPID_PUBLIC_KEY = '';

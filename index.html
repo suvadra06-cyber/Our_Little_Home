@@ -1,33 +1,44 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-brand="orbi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <title>Our Little Home</title>
-  <meta name="description" content="A private little home for us and our closest friends.">
+  <title>Orbi</title>
+  <meta name="description" content="A small, private social space for friends.">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f7d6e6" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1c1222" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#faf9f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Little Home">
+  <meta name="apple-mobile-web-app-title" content="Orbi">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml">
-  <link rel="icon" href="assets/icons/icon-32.png" sizes="32x32" type="image/png">
-  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <link rel="icon" href="assets/icons/orbi/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/icons/orbi/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="assets/icons/orbi/apple-touch-icon.png">
   <link rel="preconnect" href="https://wzrbiochvwimmvmwiilx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&family=Quicksand:wght@600;700&display=swap">
   <link rel="stylesheet" href="css/app.css">
   <script>
-    // Apply the saved theme before first paint (avoids a white flash in dark mode).
+    // Apply the saved appearance before first paint (no white flash in dark mode).
+    // The Our Little Home name is only reused while a saved session of the owner/partner opens.
     (function () {
       try {
         var t = localStorage.getItem('olh-theme') || 'system';
         var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        var d = document.documentElement;
+        d.dataset.text = localStorage.getItem('orbi-text') || 'normal';
+        if (localStorage.getItem('orbi-motion') === 'reduce') d.classList.add('reduce-motion');
+        if (localStorage.getItem('orbi-underline') === '1') d.classList.add('underline-links');
+        var c = JSON.parse(localStorage.getItem('orbi-content') || '{}');
+        if (c.hide_like_counts) d.classList.add('hide-likes');
+        if (c.autoplay === false) d.classList.add('no-autoplay');
+        if (localStorage.getItem('olh-auth') && localStorage.getItem('olh-brand') === 'olh') {
+          document.documentElement.dataset.brand = 'olh'; document.title = 'Our Little Home';
+        }
       } catch (e) {}
     })();
   </script>
@@ -40,12 +51,12 @@
 
   <!-- Shown until the app has started -->
   <div id="boot" class="boot" role="status" aria-live="polite">
-    <div class="boot-heart" aria-hidden="true">💖</div>
-    <p>Opening our little home…</p>
+    <div id="boot-logo"></div>
+    <p class="sr-only">Opening…</p>
   </div>
 
   <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
-    You're offline. We'll keep trying 💭
+    You're offline. We'll keep trying.
   </div>
 
   <!-- Login / sign up / waiting screens -->
@@ -53,18 +64,22 @@
 
   <!-- The app itself -->
   <div id="app" class="app" hidden>
+    <nav class="sidenav" id="sidenav" aria-label="Main"></nav>
     <main id="main" class="screen-host" tabindex="-1"></main>
     <nav class="tabbar" aria-label="Main">
       <a href="#/" data-tab="home" aria-label="Home">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
       </a>
-      <a href="#/search" data-tab="search" aria-label="Search">
+      <a href="#/search" data-tab="search" aria-label="Search and explore">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       </a>
       <a href="#/new" data-tab="new" aria-label="New post" class="tab-new">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="6"/><path d="M12 8v8M8 12h8"/></svg>
       </a>
-      <a href="#/chats" data-tab="chats" aria-label="Chats">
+      <a href="#/reels" data-tab="reels" aria-label="Reels">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M3 8.5h18M8 3l3 5.5M14 3l3 5.5"/><path d="M10.2 12.2v4.6a.5.5 0 0 0 .75.43l3.9-2.3a.5.5 0 0 0 0-.86l-3.9-2.3a.5.5 0 0 0-.75.43z"/></svg>
+      </a>
+      <a href="#/chats" data-tab="chats" aria-label="Messages">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/></svg>
         <span class="tab-badge" id="chats-badge" hidden></span>
       </a>
@@ -74,11 +89,12 @@
     </nav>
   </div>
 
+  <div id="chat-dock-root"></div>
   <div id="sheet-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
   <noscript>
-    <p style="padding:2rem;text-align:center">Our Little Home needs JavaScript to run. 💖</p>
+    <p style="padding:2rem;text-align:center">Orbi needs JavaScript to run.</p>
   </noscript>
 </body>
 </html>

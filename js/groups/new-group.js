@@ -1,7 +1,7 @@
 // Create a group: name, optional photo, members.
 import { rpc } from '../core/supa.js';
 import { state } from '../core/store.js';
-import { h, sheet, toast, toastError } from '../core/ui.js';
+import { h, icon, sheet, toast, toastError } from '../core/ui.js';
 import { pickFiles, compressPhoto, uploadBlob, newPath } from '../storage/media.js';
 import { memberPicker } from './member-picker.js';
 import { forgetConversations } from '../chat/conversations.js';
@@ -18,8 +18,8 @@ export async function uploadGroupPhoto(convId, file) {
 export function newGroupSheet(onCreated) {
   let photo = null, previewUrl = null;
   sheet((close) => {
-    const name = h('input', { class: 'input', id: 'ng-name', maxLength: 50, required: true, placeholder: 'e.g. Besties 🌸' });
-    const photoBtn = h('button', { type: 'button', class: 'avatar', style: { '--s': '64px', border: '0', cursor: 'pointer' }, 'aria-label': 'Choose a group photo' }, '📷');
+    const name = h('input', { class: 'input', id: 'ng-name', maxLength: 50, required: true, placeholder: 'e.g. Besties' });
+    const photoBtn = h('button', { type: 'button', class: 'avatar', style: { '--s': '64px', border: '0', cursor: 'pointer' }, 'aria-label': 'Choose a group photo' }, icon('camera'));
     photoBtn.style.setProperty('--s', '64px');
     photoBtn.onclick = async () => {
       const [f] = await pickFiles();
@@ -45,7 +45,7 @@ export function newGroupSheet(onCreated) {
           const id = await rpc('create_group', { p_name: n, p_members: members.map(m => m.id) });
           if (photo) { try { await uploadGroupPhoto(id, photo); } catch (err) { toastError(err); } }
           forgetConversations();
-          close(); toast('Group created 🎉', { type: 'ok' });
+          close(); toast('Group created', { type: 'ok' });
           onCreated?.(id);
         } catch (err) { toastError(err); create.disabled = false; create.textContent = 'Create group'; }
       },

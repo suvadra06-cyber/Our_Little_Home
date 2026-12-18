@@ -1,35 +1,84 @@
 // Login, sign-up, forgot-password and reset-password screens.
 import { sb, friendlyError } from '../core/supa.js';
 import { h, mount, icon } from '../core/ui.js';
+import { logo, footer } from '../core/brand.js';
+import { avatar } from '../storage/media.js';
+import { savedAccounts, switchTo } from './accounts.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const FLOATERS = ['💖', '✨', '♡', '🌸', '🥰', '💕'];
+const ART = `<svg viewBox="0 0 420 420" aria-hidden="true" class="auth-art-svg">
+  <g fill="none" stroke="var(--line)" stroke-width="1.6">
+    <ellipse cx="210" cy="210" rx="190" ry="72" transform="rotate(-24 210 210)"/>
+    <ellipse cx="210" cy="210" rx="140" ry="140" stroke-dasharray="3 8"/>
+    <ellipse cx="210" cy="210" rx="190" ry="72" transform="rotate(36 210 210)"/>
+  </g>
+  <circle cx="210" cy="210" r="58" fill="var(--accent)"/>
+  <circle cx="190" cy="190" r="16" fill="#fff" opacity=".25"/>
+  <g>
+    <rect x="44" y="96" width="78" height="96" rx="14" fill="var(--surface)" stroke="var(--line)"/>
+    <rect x="52" y="104" width="62" height="60" rx="9" fill="var(--accent-soft)"/>
+    <path d="m56 158 18-18 12 12 10-8 14 14" fill="none" stroke="var(--accent-text)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="52" y="172" width="40" height="6" rx="3" fill="var(--surface-3)"/>
+  </g>
+  <g>
+    <rect x="292" y="250" width="96" height="58" rx="16" fill="var(--surface)" stroke="var(--line)"/>
+    <circle cx="316" cy="279" r="12" fill="var(--leaf-soft)" stroke="var(--leaf)"/>
+    <rect x="336" y="268" width="40" height="7" rx="3.5" fill="var(--surface-3)"/>
+    <rect x="336" y="282" width="28" height="7" rx="3.5" fill="var(--accent-soft)"/>
+  </g>
+  <g>
+    <circle cx="330" cy="92" r="24" fill="var(--surface)" stroke="var(--line)"/>
+    <path d="M330 101s-9-5.4-9-11c0-3 2.2-5 4.8-5 1.8 0 3.3 1 4.2 2.6.9-1.6 2.4-2.6 4.2-2.6 2.6 0 4.8 2 4.8 5 0 5.6-9 11-9 11z" fill="var(--accent)"/>
+  </g>
+  <g fill="var(--leaf)">
+    <path d="M112 330c-14-2-24 6-25 19 14 1 24-6 25-19z"/>
+    <path d="M86 352 104 336" stroke="var(--surface)" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M388 160c-10-1-17 4-18 13 10 1 17-4 18-13z" opacity=".8"/>
+  </g>
+  <circle cx="150" cy="356" r="10" fill="var(--accent-soft)"/>
+  <circle cx="64" cy="250" r="6" fill="var(--leaf-soft)" stroke="var(--leaf)"/>
+</svg>`;
 
-/** Romantic background + frosted card. Returns the card element. */
+const GOOGLE_G = '<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.8 3.6-4.9 6.7-4.9z"/></svg>';
+
+/** Calm login layout: illustration beside the card on computers, card alone on phones. Returns the card. */
 export function authShell(root) {
-  const floaters = h('div', { class: 'floaters', 'aria-hidden': 'true' });
-  const n = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 16;
-  for (let i = 0; i < n; i++) {
-    const s = h('span', null, FLOATERS[i % FLOATERS.length]);
-    s.style.left = `${Math.random() * 100}%`;
-    s.style.setProperty('--fs', `${16 + Math.random() * 18}px`);
-    s.style.setProperty('--dur', `${11 + Math.random() * 10}s`);
-    s.style.setProperty('--delay', `${-Math.random() * 20}s`);
-    s.style.setProperty('--dx', `${(Math.random() - 0.5) * 120}px`);
-    floaters.append(s);
-  }
-  const card = h('section', { class: 'glass' });
-  mount(root, h('div', { class: 'auth' },
-    h('div', { class: 'orb o1' }), h('div', { class: 'orb o2' }), h('div', { class: 'orb o3' }),
-    floaters, card));
+  const card = h('section', { class: 'auth-card' });
+  const art = h('div', { class: 'auth-art', 'aria-hidden': 'true' });
+  art.innerHTML = ART;                                            // static, trusted SVG
+  art.append(h('p', { class: 'auth-art-text' }, 'Photos, stories and chats with the people who matter — in a small, private place.'));
+  mount(root, h('div', { class: 'auth' }, art, h('div', { class: 'auth-side' }, card, footer())));
   return card;
 }
 
 function brand(card, tagline) {
   card.append(
-    h('div', { class: 'heart-badge', 'aria-hidden': 'true' }, '💖'),
-    h('h1', { class: 'app-name' }, 'Our Little Home'),
+    h('div', { class: 'auth-logo' }, logo({ size: 'lg', forceBrand: 'orbi' })),
     h('p', { class: 'tagline' }, tagline));
+}
+
+/** "Sign in with Google" (uses Supabase's Google provider; see README for the one-time setup). */
+function googleButton(msg) {
+  const btn = h('button', { type: 'button', class: 'btn block google-btn' });
+  btn.innerHTML = GOOGLE_G;                                       // static, trusted SVG
+  btn.append(h('span', null, 'Sign in with Google'));
+  btn.onclick = async () => {
+    btn.disabled = true;
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appBaseUrl(), queryParams: { prompt: 'select_account' } } });
+    if (error) { btn.disabled = false; msg.err(/provider is not enabled|Unsupported provider/i.test(error.message) ? 'Google sign-in is not switched on yet. Please use email for now.' : friendlyError(error)); }
+  };
+  return h('div', null, btn, h('div', { class: 'or-line' }, h('span', null, 'or')));
+}
+
+/** Accounts saved on this device: one tap to continue. */
+function savedList(onPick) {
+  const list = savedAccounts().filter(a => a.signedIn);
+  if (!list.length) return null;
+  return h('div', { class: 'saved-accounts' },
+    list.map(a => h('button', { type: 'button', class: 'list-item saved-acc', onclick: (e) => onPick(a, e.currentTarget) },
+      avatar(a, 40), h('div', { class: 'grow' }, h('div', { class: 'name' }, a.display_name), h('div', { class: 'sub' }, a.email)),
+      h('span', { class: 'pill gray' }, 'Continue'))),
+    h('div', { class: 'or-line' }, h('span', null, 'or log in')));
 }
 
 function field(label, input, errId) {
@@ -63,7 +112,7 @@ function message(card) {
 }
 
 function submitBtn(label) {
-  return h('button', { type: 'submit', class: 'btn primary block glow-btn' }, label);
+  return h('button', { type: 'submit', class: 'btn primary block' }, label);
 }
 async function withBusy(btn, fn) {
   const label = btn.textContent;
@@ -77,11 +126,21 @@ export function renderAuth(root, mode = 'login', extra = {}) {
   const show = (m, x) => renderAuth(root, m, x);
 
   if (mode === 'login') {
-    brand(card, 'Welcome back, love 💕');
+    brand(card, 'Welcome back');
     const msg = message(card);
     if (extra.notice) msg.ok(extra.notice);
     if (extra.error) msg.err(extra.error);
-    const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, maxLength: 254, inputMode: 'email', value: extra.email || '' });
+    let remembered = '';
+    try { remembered = sessionStorage.getItem('orbi-login-email') || ''; sessionStorage.removeItem('orbi-login-email'); } catch {}
+    if (remembered) msg.ok('Please log in again to switch to this account.');
+    const saved = savedList(async (a, btn) => {
+      btn.disabled = true;
+      const ok = await switchTo(a.id);
+      if (!ok) { btn.disabled = false; email.value = a.email || ''; msg.err('That account needs its password again.'); pw.input.focus(); }
+    });
+    if (saved) card.append(saved);
+    card.append(googleButton(msg));
+    const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, maxLength: 254, inputMode: 'email', value: extra.email || remembered || '' });
     const pw = passwordInput({ autocomplete: 'current-password', minLength: 6 });
     const btn = submitBtn('Log in');
     card.append(h('form', {
@@ -102,13 +161,14 @@ export function renderAuth(root, mode = 'login', extra = {}) {
       btn,
       h('div', { class: 'auth-links' },
         h('button', { type: 'button', class: 'linklike', onclick: () => show('forgot', { email: email.value }) }, 'Forgot password?'),
-        h('button', { type: 'button', class: 'linklike', onclick: () => show('signup', { email: email.value }) }, 'Create account ✨'))));
+        h('button', { type: 'button', class: 'linklike', onclick: () => show('signup', { email: email.value }) }, 'Create account'))));
     (email.value ? pw.input : email).focus();
   }
 
   else if (mode === 'signup') {
-    brand(card, 'Make yourself at home 🌸');
+    brand(card, 'Create your account');
     const msg = message(card);
+    card.append(googleButton(msg));
     const name = h('input', { class: 'input', autocomplete: 'nickname', required: true, maxLength: 40, placeholder: 'What should we call you?' });
     const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, maxLength: 254, inputMode: 'email', value: extra.email || '' });
     const pw = passwordInput({ autocomplete: 'new-password' });
@@ -146,7 +206,7 @@ export function renderAuth(root, mode = 'login', extra = {}) {
   }
 
   else if (mode === 'check-email') {
-    brand(card, 'One tiny step left 💌');
+    brand(card, 'One small step left');
     card.append(h('div', { class: 'gate' },
       h('p', null, 'We sent a confirmation link to ', h('b', null, extra.email || 'your email'), '.'),
       h('p', { class: 'muted' }, 'Open it on any device, then come back here and log in. (Check spam too!)'),
@@ -154,12 +214,12 @@ export function renderAuth(root, mode = 'login', extra = {}) {
       h('button', { type: 'button', class: 'linklike', style: { marginTop: '10px' }, onclick: async (e) => {
         e.target.disabled = true;
         const { error } = await sb.auth.resend({ type: 'signup', email: extra.email, options: { emailRedirectTo: appBaseUrl() } });
-        e.target.textContent = error ? friendlyError(error) : 'Sent again ✓';
+        e.target.textContent = error ? friendlyError(error) : 'Sent again';
       } }, 'Send the link again')));
   }
 
   else if (mode === 'forgot') {
-    brand(card, 'It happens to all of us 🌷');
+    brand(card, 'Reset your password');
     const msg = message(card);
     const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, maxLength: 254, value: extra.email || '' });
     const btn = submitBtn('Send reset link');
@@ -171,17 +231,17 @@ export function renderAuth(root, mode = 'login', extra = {}) {
         await withBusy(btn, async () => {
           const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: appBaseUrl() });
           if (error) msg.err(friendlyError(error));
-          else msg.ok('If that email has an account, a reset link is on its way. 💌');
+          else msg.ok('If that email has an account, a reset link is on its way.');
         });
       },
     },
       field('Email', email), btn,
-      h('div', { class: 'auth-links' }, h('button', { type: 'button', class: 'linklike', onclick: () => show('login', { email: email.value }) }, '← Back to login'))));
+      h('div', { class: 'auth-links' }, h('button', { type: 'button', class: 'linklike', onclick: () => show('login', { email: email.value }) }, 'Back to login'))));
     email.focus();
   }
 
   else if (mode === 'reset') {
-    brand(card, 'Choose a new password 🔐');
+    brand(card, 'Choose a new password');
     const msg = message(card);
     const pw = passwordInput({ autocomplete: 'new-password' });
     const pw2 = passwordInput({ autocomplete: 'new-password' });

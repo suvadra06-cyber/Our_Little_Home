@@ -1,29 +1,46 @@
-// Our Little Home — app start-up.
+// Orbi / Our Little Home — app start-up.
 // Flow: session? → me() → approved ? main app : waiting screens.
 import { sb, read, rpc } from './core/supa.js';
 import { state, on, rememberProfile } from './core/store.js';
-import { route, startRouter, stopRouter } from './core/router.js';
+import { route, unroute, startRouter, stopRouter } from './core/router.js';
 import { startRealtime, stopRealtime } from './core/realtime.js';
 import { toast, mount } from './core/ui.js';
 import { confetti } from './core/fx.js';
 import { avatar, removeFiles } from './storage/media.js';
 import { renderAuth } from './auth/auth.js';
 import { renderGate } from './auth/gate.js';
+import { applyBrand, rememberedBrand, applyAppearance, logo, refreshFooters } from './core/brand.js';
+import { buildSidenav, clearSidenav } from './core/layout.js';
+import { rememberAccount, markLoggedOut } from './auth/accounts.js';
+
+applyAppearance();
+applyBrand(rememberedBrand());
+document.getElementById('boot-logo')?.append(logo({ size: 'lg' }));
 
 // ---- Routes (screens are loaded on demand, so the first load stays small) ----
-route('/', () => import('./feed/feed.js'), { tab: 'home', keepScroll: true });
+route('/', () => import('./feed/feed.js'), { tab: 'home', keepScroll: true, wide: true });
 route('/post/:id', () => import('./feed/post.js'), { tab: 'home' });
 route('/new', () => import('./feed/compose.js'), { tab: 'new' });
-route('/search', () => import('./search/search.js'), { tab: 'search' });
+route('/search', () => import('./search/search.js'), { tab: 'search', wide: true });
+route('/explore', () => import('./search/search.js'), { tab: 'search', wide: true });
+route('/reels', () => import('./feed/reels.js'), { tab: 'reels', full: true, hideTabbar: false });
+route('/reels/:id', () => import('./feed/reels.js'), { tab: 'reels', full: true });
+route('/memories', () => import('./feed/memories.js'), { tab: 'home' });
 route('/chats', () => import('./chat/chats.js'), { tab: 'chats' });
+route('/chats/requests', () => import('./chat/chats.js'), { tab: 'chats' });
 route('/chat/:id', () => import('./chat/thread.js'), { tab: 'chats', hideTabbar: true, noFocus: true });
 route('/group/:id', () => import('./groups/group-info.js'), { tab: 'chats' });
-route('/profile', () => import('./profile/profile.js'), { tab: 'profile' });
-route('/profile/:id', () => import('./profile/profile.js'), { tab: 'profile' });
+route('/profile', () => import('./profile/profile.js'), { tab: 'profile', wide: true });
+route('/profile/:id', () => import('./profile/profile.js'), { tab: 'profile', wide: true });
+route('/people/:id/:list', () => import('./profile/follow-list.js'), { tab: 'profile' });
 route('/settings', () => import('./profile/settings.js'), { tab: 'profile' });
+route('/settings/:section', () => import('./profile/settings.js'), { tab: 'profile' });
+route('/activity', () => import('./profile/activity.js'), { tab: 'profile' });
 route('/notifications', () => import('./notifications/notifications.js'), { tab: 'home' });
+route('/albums', () => import('./albums/albums.js'), { tab: 'profile', wide: true });
+route('/album/:id', () => import('./albums/albums.js'), { tab: 'profile', wide: true });
 route('/us', () => import('./us/us.js'), { tab: 'home' });
-route('/admin', () => import('./admin/admin.js'), { tab: 'profile' });
+// '/admin' is added only for admins (see startApp).
 // Future modules (for example voice/video calls) register their routes here.
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +61,11 @@ function showAuth(mode = 'login', extra) {
 }
 
 function teardownApp() {
+  import('./core/settings-store.js').then(m => m.forgetSettings()).catch(() => {});
   gateCleanup?.(); gateCleanup = null;
+  unroute('/admin');
+  clearSidenav();
+  import('./chat/dock.js').then(m => m.stopDock()).catch(() => {});
   if (appStarted) { stopRealtime(); stopRouter(); appStarted = false; }
   state.me = null;
 }
@@ -64,6 +85,9 @@ async function enter() {
   }
   state.me = me;
   rememberProfile(me);
+  applyBrand(me.status === 'approved' ? me.brand : 'orbi');
+  refreshFooters();
+  rememberAccount(me);
 
   if (me.status !== 'approved') {
     teardownGateOnly();
@@ -81,8 +105,16 @@ function teardownGateOnly() { gateCleanup?.(); gateCleanup = null; }
 
 async function startApp(me) {
   teardownGateOnly();
+  unroute('/admin');
+  if (me.is_admin) route('/admin', () => import('./admin/admin.js'), { tab: 'profile', wide: true });
   showOnly('app');
   mount($('tab-avatar'), avatar(me, 28));
+  buildSidenav();
+  import('./notifications/push.js').then(m => m.resyncPush()).catch(() => {});
+  import('./chat/dock.js').then(m => m.startDock()).catch((e) => console.warn(e));
+  // Content preferences saved on another device.
+  Promise.all([import('./core/settings-store.js'), import('./profile/settings.js')])
+    .then(async ([st, se]) => se.applyContentPrefs((await st.getSettings()).content || {})).catch(() => {});
   if (!appStarted) {
     appStarted = true;
     if (/access_token|error_description|type=/.test(location.hash)) history.replaceState(null, '', location.pathname + '#/');
@@ -91,7 +123,7 @@ async function startApp(me) {
   }
   // Confetti the first time someone gets in after approval.
   if (!me.welcomed_at) {
-    setTimeout(() => { confetti(); toast(`Welcome home, ${me.display_name}! 💖`, { type: 'ok', ms: 4500 }); }, 300);
+    setTimeout(() => { confetti(); toast(`Welcome, ${me.display_name}!`, { type: 'ok', ms: 4500 }); }, 300);
     rpc('mark_welcomed').catch(() => {});
     me.welcomed_at = new Date().toISOString();
   }
@@ -103,23 +135,28 @@ async function startApp(me) {
 
 export async function signOut() {
   teardownApp();
-  try { await sb.auth.signOut(); } catch {}
+  try { await markLoggedOut(); } catch {}
+  try { await sb.auth.signOut({ scope: 'local' }); } catch {}
   try { sessionStorage.clear(); } catch {}
-  showAuth('login', { notice: 'You are logged out. See you soon 💕' });
+  applyBrand('orbi');
+  showAuth('login', { notice: 'You are logged out. See you soon.' });
 }
 
 // If my status or role changes while I'm inside (e.g. removed, or made partner).
 on('me-changed', (row) => {
   if (!state.me) return;
   if (row.status !== 'approved') { enter(); return; }
-  Object.assign(state.me, { role: row.role, display_name: row.display_name, avatar_path: row.avatar_path, bio: row.bio });
+  const roleChanged = row.role !== state.me.role;
+  Object.assign(state.me, { role: row.role, display_name: row.display_name, avatar_path: row.avatar_path, bio: row.bio, is_private: row.is_private });
   rememberProfile(state.me);
   mount($('tab-avatar'), avatar(state.me, 28));
+  if (roleChanged) read('me').then((fresh) => { if (fresh) { state.me = fresh; applyBrand(fresh.brand); refreshFooters(); buildSidenav(); } }).catch(() => {});
+  else buildSidenav();
 });
 
 // ---- Connectivity banner ---------------------------------------------------
 function updateOnline() { $('offline-banner').hidden = navigator.onLine; }
-addEventListener('online', () => { updateOnline(); toast('Back online ✨'); });
+addEventListener('online', () => { updateOnline(); toast('Back online'); });
 addEventListener('offline', updateOnline);
 updateOnline();
 
@@ -153,7 +190,7 @@ sb.auth.onAuthStateChange((event, session) => {
       recovering = true;
       teardownApp(); showOnly('auth');
       renderAuth($('auth-root'), 'reset', {
-        onDone: () => { recovering = false; history.replaceState(null, '', location.pathname + '#/'); toast('Password changed 💖', { type: 'ok' }); enter(); },
+        onDone: () => { recovering = false; history.replaceState(null, '', location.pathname + '#/'); toast('Password changed', { type: 'ok' }); enter(); },
       });
       return;
     }

@@ -1,52 +1,76 @@
-// Our Little Home — service worker
+// Orbi / Our Little Home — service worker
 //  • App shell (HTML/CSS/JS/icons) is cached so the app opens instantly and offline.
 //  • Photos (signed storage URLs) are cached by file path, so each photo is
 //    downloaded only once even though its signed link changes.
 //  • Everything else (database, auth, realtime) always goes to the network.
-const VERSION = 'olh-v1.0.0';
+const VERSION = 'orbi-v2.1.0';
 const SHELL_CACHE = `shell-${VERSION}`;
 const PHOTO_CACHE = 'photos-v1';
 const CDN_CACHE = 'cdn-v1';
 const MAX_PHOTOS = 500;
 
+// (The two 512 px icons are only needed when installing, so they aren't pre-downloaded.)
 const SHELL = [
   './',
   'index.html',
   'manifest.webmanifest',
+  'manifest-olh.webmanifest',
   'css/app.css',
-  'js/config.js',
   'js/app.js',
-  'js/core/supa.js',
-  'js/core/ui.js',
-  'js/core/store.js',
-  'js/core/router.js',
-  'js/core/realtime.js',
-  'js/core/fx.js',
-  'js/storage/media.js',
+  'js/config.js',
+  'js/admin/admin.js',
+  'js/albums/albums.js',
+  'js/auth/accounts.js',
   'js/auth/auth.js',
   'js/auth/gate.js',
+  'js/chat/chats.js',
+  'js/chat/conversations.js',
+  'js/chat/dock.js',
+  'js/chat/share-sheet.js',
+  'js/chat/thread.js',
+  'js/chat/voice.js',
+  'js/core/anim.js',
+  'js/core/brand.js',
+  'js/core/emoji-data.js',
+  'js/core/emoji-picker.js',
+  'js/core/fx.js',
+  'js/core/layout.js',
+  'js/core/realtime.js',
+  'js/core/router.js',
+  'js/core/settings-store.js',
+  'js/core/store.js',
+  'js/core/supa.js',
+  'js/core/ui.js',
+  'js/feed/compose.js',
   'js/feed/feed.js',
+  'js/feed/memories.js',
   'js/feed/post-card.js',
   'js/feed/post.js',
-  'js/feed/compose.js',
-  'js/stories/stories.js',
+  'js/feed/reels.js',
+  'js/groups/group-info.js',
+  'js/groups/member-picker.js',
+  'js/groups/new-group.js',
+  'js/notifications/notifications.js',
+  'js/notifications/push.js',
+  'js/profile/activity.js',
+  'js/profile/follow-list.js',
+  'js/profile/help.js',
   'js/profile/profile.js',
   'js/profile/settings.js',
   'js/search/search.js',
-  'js/chat/conversations.js',
-  'js/chat/chats.js',
-  'js/chat/thread.js',
-  'js/groups/member-picker.js',
-  'js/groups/new-group.js',
-  'js/groups/group-info.js',
-  'js/notifications/notifications.js',
+  'js/storage/camera.js',
+  'js/storage/media.js',
+  'js/stories/stories.js',
+  'js/stories/story-editor.js',
   'js/us/us.js',
-  'js/admin/admin.js',
+  'assets/icons/orbi/favicon.svg',
+  'assets/icons/orbi/icon-32.png',
+  'assets/icons/orbi/icon-192.png',
+  'assets/icons/orbi/apple-touch-icon.png',
+  'assets/icons/orbi/badge-72.png',
   'assets/icons/favicon.svg',
   'assets/icons/icon-32.png',
   'assets/icons/icon-192.png',
-  'assets/icons/icon-512.png',
-  'assets/icons/maskable-512.png',
   'assets/icons/apple-touch-icon.png',
   'assets/icons/badge-72.png',
 ];
@@ -133,6 +157,22 @@ async function trim(cache) {
   const keys = await cache.keys();
   for (let i = 0; i < keys.length - MAX_PHOTOS; i++) await cache.delete(keys[i]);
 }
+
+// Web push from the "send-push" Edge Function.
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data?.text() }; }
+  const dir = d.brand === 'olh' ? 'assets/icons/' : 'assets/icons/orbi/';
+  event.waitUntil((async () => {
+    // Skip the alert if that chat is open and visible right now.
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (d.url?.startsWith('#/chat/') && all.some(c => c.visibilityState === 'visible' && new URL(c.url).hash === d.url)) return;
+    await self.registration.showNotification(d.title || 'Orbi', {
+      body: d.body || '', tag: d.tag, renotify: !!d.tag, data: { url: d.url || '#/' },
+      icon: dir + 'icon-192.png', badge: dir + 'badge-72.png',
+    });
+  })());
+});
 
 // Tapping a browser notification opens (or focuses) the app at the right place.
 self.addEventListener('notificationclick', (event) => {

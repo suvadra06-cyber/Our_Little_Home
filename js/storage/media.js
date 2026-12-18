@@ -1,13 +1,16 @@
 // Photos: compress in the browser, upload with progress, show through signed URLs.
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, MEDIA_BUCKET, PHOTO } from '../config.js';
 import { sb, accessToken, AppError } from '../core/supa.js';
-import { h, iconBtn } from '../core/ui.js';
+import { h, icon, iconBtn } from '../core/ui.js';
 
 // ===========================================================================
 // 1. Compression
 // ===========================================================================
 const ACCEPT = /^image\/(jpeg|png|webp|gif|bmp|avif|heic|heif)$/i;
 export const ACCEPT_ATTR = 'image/*';
+export const ACCEPT_MEDIA = 'image/*,video/mp4,video/webm,video/quicktime';
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;           // 50 MB (the storage limit per file)
+export const isVideoFile = (f) => /^video\//i.test(f?.type || '') || /\.(mp4|webm|mov|m4v)$/i.test(f?.name || '');
 
 async function decode(file) {
   if (!ACCEPT.test(file.type) && !/\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name || '')) {
@@ -74,7 +77,8 @@ export async function compressPhoto(file, { maxSide = PHOTO.maxSide, targetBytes
 // ===========================================================================
 // 2. Upload (XHR so we can report progress)
 // ===========================================================================
-const ext = (blob) => (blob.type === 'image/webp' ? 'webp' : 'jpg');
+const VIDEO_EXT = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'mp4' };
+const ext = (blob) => (blob.type === 'image/webp' ? 'webp' : VIDEO_EXT[blob.type] || (/^video\//.test(blob.type) ? 'mp4' : 'jpg'));
 export const newPath = (folder, blob, suffix = '') => `${folder}/${crypto.randomUUID()}${suffix}.${ext(blob)}`;
 
 /** Uploads one blob to a path in the media bucket. onProgress(0..1). */
@@ -95,14 +99,15 @@ export async function uploadBlob(path, blob, onProgress) {
       else {
         let msg = 'Upload failed.';
         try { const j = JSON.parse(xhr.responseText); msg = j.message || j.error || msg; } catch {}
-        if (/size/i.test(msg)) msg = 'That photo is too large.';
+        if (/size|too large|exceeded/i.test(msg)) msg = /^video\//.test(blob.type) ? 'That video is too large (50 MB at most).' : 'That photo is too large.';
+        if (/mime|type/i.test(msg) && !/size/i.test(msg)) msg = "This file type can't be uploaded here.";
         if (/security|policy|Unauthorized/i.test(msg)) msg = "You can't upload here.";
         reject(new AppError(msg));
       }
     };
     xhr.onerror = () => reject(new AppError('Upload failed. Check your connection and try again.'));
     xhr.ontimeout = () => reject(new AppError('Upload timed out. Please try again.'));
-    xhr.timeout = 120_000;
+    xhr.timeout = /^video\//.test(blob.type) ? 600_000 : 120_000;
     xhr.send(blob);
   });
 }
@@ -139,6 +144,49 @@ export async function uploadPhotos(files, folder, onProgress = () => {}) {
   }
   onProgress(1, 'Done');
   return results;
+}
+
+// ---- Videos (posts and reels) ---------------------------------------------
+/** Reads size, length and a poster frame from a video file (poster may be null if the browser can't decode it). */
+export async function probeVideo(file) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('decode')); setTimeout(() => rej(new Error('timeout')), 15000); });
+    const duration = Number.isFinite(v.duration) ? v.duration : null;
+    let width = v.videoWidth || 1080, height = v.videoHeight || 1920, poster = null, blur = null;
+    try {
+      v.currentTime = Math.min(0.2, (duration || 1) / 3);
+      await new Promise((res, rej) => { v.onseeked = res; setTimeout(() => rej(new Error('seek')), 8000); });
+      const c = draw(v, 720);
+      poster = await encode(c, 90_000);
+      blur = draw(c, 20).toDataURL('image/jpeg', 0.5);
+    } catch { /* no poster: the player shows a plain tile until it loads */ }
+    return { duration, width, height, poster, blur };
+  } catch {
+    throw new AppError("This video can't be read on this device. Try an MP4 file.");
+  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+}
+
+/** Uploads one video (+ poster) into `folder`. Returns the media item for create_post. */
+export async function uploadVideo(file, folder, onProgress = () => {}) {
+  if (file.size > VIDEO_MAX_BYTES) throw new AppError('That video is too large (50 MB at most). Try a shorter clip.');
+  onProgress(0.02, 'Preparing video…');
+  const info = await probeVideo(file);
+  const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
+  const blob = file.type ? file : new Blob([file], { type });
+  const path = newPath(folder, blob);
+  const posterPath = info.poster ? path.replace(/\.(\w+)$/, '_p.' + ext(info.poster)) : null;
+  const done = [];
+  try {
+    await uploadBlob(path, blob, (f) => onProgress(0.05 + f * 0.9, 'Uploading video…'));
+    done.push(path);
+    if (posterPath) { await uploadBlob(posterPath, info.poster); done.push(posterPath); }
+  } catch (e) { removeFiles(done); throw e; }
+  onProgress(1, 'Done');
+  return { path, thumb_path: posterPath, poster_path: posterPath, blur: info.blur, width: info.width, height: info.height,
+           media_type: 'video', duration: info.duration ? Math.round(info.duration * 10) / 10 : null };
 }
 
 /** Deletes files (best effort; never throws). */
@@ -238,8 +286,12 @@ export function mediaImg({ path, thumb, blur, alt = '', ratio, eager = false, co
       }
       const url = await signedUrl(src);
       img.src = url;
-    } catch {
-      box.append(h('div', { class: 'media-err' }, 'Photo unavailable'));
+    } catch (e) {
+      console.warn('[photo]', src, e?.message || e);
+      if (box.querySelector('.media-err')) return;
+      const err = h('div', { class: 'media-err', role: 'status' }, h('span', null, "Couldn't load this photo"),
+        h('button', { type: 'button', class: 'btn small soft', onclick: (ev) => { ev.stopPropagation(); err.remove(); signedCache.delete(src); signedCache.delete(thumb); box._load(); } }, 'Retry'));
+      box.append(err);
     }
   };
   img.addEventListener('load', () => img.classList.add('loaded'));
@@ -247,10 +299,62 @@ export function mediaImg({ path, thumb, blur, alt = '', ratio, eager = false, co
   return box;
 }
 
+/** Plays videos only while they are on screen (one at a time). */
+const playing = new Set();
+const vio = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const v = e.target;
+    if (e.isIntersecting && e.intersectionRatio >= 0.6) { if (!v._paused && !document.documentElement.classList.contains('no-autoplay')) v.play?.().catch(() => {}); }
+    else v.pause?.();
+  }
+}, { threshold: [0, 0.6] }) : null;
+
+/**
+ * Video tile/player with poster, muted autoplay while visible, tap to (un)mute.
+ * opts: { path, poster, blur, ratio, alt, controls, cls, loop }
+ */
+export function mediaVideo({ path, poster, blur, ratio, alt = 'Video', cls = '', controls = false, loop = true }) {
+  const box = h('div', { class: `media video ${cls}` });
+  if (ratio) box.style.setProperty('--ar', ratio);
+  if (blur && blur.startsWith('data:image/')) box.append(h('img', { class: 'ph', src: blur, alt: '', 'aria-hidden': 'true' }));
+  const v = h('video', { class: 'real', muted: true, playsInline: true, loop, preload: 'none', 'aria-label': alt, controls });
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+  const sound = h('button', { type: 'button', class: 'vid-sound', 'aria-label': 'Turn sound on', 'aria-pressed': 'false' }, icon('volumeOff'));
+  const playIc = h('span', { class: 'vid-play', 'aria-hidden': 'true' }, icon('play'));
+  box.append(v, playIc, sound);
+  sound.onclick = (e) => {
+    e.stopPropagation();
+    v.muted = !v.muted;
+    sound.setAttribute('aria-pressed', String(!v.muted));
+    sound.setAttribute('aria-label', v.muted ? 'Turn sound on' : 'Turn sound off');
+    sound.replaceChildren(icon(v.muted ? 'volumeOff' : 'volume'));
+  };
+  v.addEventListener('playing', () => { box.classList.add('is-playing'); playing.forEach(o => o !== v && o.pause()); playing.add(v); });
+  v.addEventListener('pause', () => { box.classList.remove('is-playing'); playing.delete(v); });
+  v.addEventListener('loadeddata', () => v.classList.add('loaded'));
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('.vid-sound')) return;
+    if (v.paused) { v._paused = false; v.play().catch(() => {}); } else { v._paused = true; v.pause(); }
+  });
+  box._load = async () => {
+    try {
+      if (poster) { try { v.poster = await signedUrl(poster); } catch {} }
+      v.src = await signedUrl(path);
+      v.preload = 'metadata';
+      vio?.observe(v);
+    } catch {
+      box.append(h('div', { class: 'media-err' }, h('span', null, "Couldn't load this video"),
+        h('button', { type: 'button', class: 'btn small soft', onclick: (ev) => { ev.stopPropagation(); ev.target.parentNode.remove(); signedCache.delete(path); box._load(); } }, 'Retry')));
+    }
+  };
+  if (io) io.observe(box); else box._load();
+  return box;
+}
+
 /** Round avatar from a storage path (initial letter while loading / if none). */
 export function avatar(profile, size = 40) {
   const name = profile?.display_name || '?';
-  const el = h('span', { class: 'avatar', style: { '--s': `${size}px` }, 'aria-hidden': 'true' }, [...name.trim()][0]?.toUpperCase() || '♡');
+  const el = h('span', { class: 'avatar', style: { '--s': `${size}px` }, 'aria-hidden': 'true' }, [...name.trim()][0]?.toUpperCase() || '?');
   el.style.setProperty('--s', `${size}px`);
   if (profile?.avatar_path) {
     signedUrl(profile.avatar_path).then((u) => {
@@ -265,7 +369,8 @@ export function avatar(profile, size = 40) {
 /** Full-screen photo viewer. */
 export function lightbox(photo, alt = '') {
   const prev = document.activeElement;
-  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); };
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('olh:navigate', close); prev?.focus?.(); };
+  window.addEventListener('olh:navigate', close);
   const onKey = (e) => e.key === 'Escape' && close();
   const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Photo', onclick: (e) => { if (e.target === box || e.target.classList.contains('media')) close(); } },
     iconBtn('close', 'Close photo', close),
@@ -276,9 +381,9 @@ export function lightbox(photo, alt = '') {
 }
 
 /** Opens the file picker. Resolves an array of Files (empty if cancelled). */
-export function pickFiles({ multiple = false, capture } = {}) {
+export function pickFiles({ multiple = false, capture, accept = ACCEPT_ATTR } = {}) {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'file', accept: ACCEPT_ATTR, multiple, style: { display: 'none' } });
+    const input = h('input', { type: 'file', accept, multiple, style: { display: 'none' } });
     if (capture) input.setAttribute('capture', capture);
     input.addEventListener('change', () => { resolve([...input.files]); input.remove(); });
     input.addEventListener('cancel', () => { resolve([]); input.remove(); });

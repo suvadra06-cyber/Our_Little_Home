@@ -1,8 +1,9 @@
 // Screens for people who are not approved yet: the quiz, "waiting for the
 // owner" and "not approved". Answers are checked by the database (quiz_answer).
 import { sb, rpc, read } from '../core/supa.js';
-import { h, mount, toastError } from '../core/ui.js';
+import { h, mount, toastError, emptyIcon } from '../core/ui.js';
 import { authShell } from './auth.js';
+import { logo } from '../core/brand.js';
 
 /**
  * Shows the right waiting screen for `me.status`.
@@ -31,7 +32,7 @@ export async function renderGate(root, me, { onApproved, onSignOut }) {
 
   async function show() {
     const card = authShell(root);
-    card.append(h('div', { class: 'heart-badge', 'aria-hidden': 'true' }, me.status === 'rejected' ? '🥺' : '💌'));
+    card.append(h('div', { class: 'auth-logo' }, logo({ size: 'lg', forceBrand: 'orbi' })), emptyIcon(me.status === 'rejected' ? 'help' : 'clock'));
     const body = h('div', { class: 'gate', 'aria-live': 'polite' });
     card.append(body);
 
@@ -49,13 +50,13 @@ export async function renderGate(root, me, { onApproved, onSignOut }) {
       const saveBtn = h('button', { type: 'button', class: 'btn small' }, 'Send note');
       saveBtn.onclick = async () => {
         saveBtn.disabled = true;
-        try { await rpc('request_owner_review', { p_note: note.value }); me.note = note.value; saveBtn.textContent = 'Sent ✓'; }
+        try { await rpc('request_owner_review', { p_note: note.value }); me.note = note.value; saveBtn.textContent = 'Sent'; }
         catch (e) { toastError(e); saveBtn.disabled = false; }
       };
       const again = h('button', { type: 'button', class: 'btn primary block' }, 'Check again');
       again.onclick = () => checkAgain(again);
       mount(body,
-        h('h2', null, 'Waiting for a yes 💕'),
+        h('h2', null, 'Waiting for approval'),
         h('p', { class: 'muted' }, "Your request is with the owner. You'll get in as soon as they approve it — this page updates by itself."),
         h('div', { class: 'field', style: { textAlign: 'left' } }, note, h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, saveBtn)),
         again, signOutBtn());
@@ -87,7 +88,7 @@ export async function renderGate(root, me, { onApproved, onSignOut }) {
           const r = await rpc('quiz_answer', { p_answer: answer.value });
           if (r.result === 'approved') { cleanup(); onApproved(); return; }
           if (r.result === 'review') { me.status = 'review'; return show(); }
-          if (r.result === 'correct') { quiz(body, r); feedbackPulse('Yes! One more 💖'); return; }
+          if (r.result === 'correct') { quiz(body, r); feedbackPulse('Correct! One more.'); return; }
           // wrong
           form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
           feedback.textContent = `Not quite. ${r.tries_left} ${r.tries_left === 1 ? 'try' : 'tries'} left — or ask the owner instead.`;
@@ -98,7 +99,7 @@ export async function renderGate(root, me, { onApproved, onSignOut }) {
       },
     },
       steps,
-      h('p', { class: 'muted small' }, 'A little question to make sure you know us 🥰'),
+      h('p', { class: 'muted small' }, 'A short question to check that you know us.'),
       h('label', { class: 'quiz-q', for: 'quiz-answer', style: { display: 'block' } }, st.question),
       h('div', { class: 'field' }, answer, feedback),
       btn,

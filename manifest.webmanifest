@@ -1,22 +1,69 @@
 {
-  "name": "Our Little Home",
-  "short_name": "Little Home",
-  "description": "A private little home for us and our closest friends.",
+  "name": "Orbi",
+  "short_name": "Orbi",
+  "description": "A small, private social space for friends.",
   "id": "./",
   "start_url": "./#/",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#fff7fb",
-  "theme_color": "#f7d6e6",
-  "categories": ["social", "lifestyle"],
+  "background_color": "#faf9f7",
+  "theme_color": "#faf9f7",
+  "categories": [
+    "social"
+  ],
   "icons": [
-    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "assets/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "assets/icons/orbi/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/orbi/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/orbi/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/orbi/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "assets/icons/orbi/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Chats", "url": "./#/chats", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "New post", "url": "./#/new", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] }
+    {
+      "name": "Messages",
+      "url": "./#/chats",
+      "icons": [
+        {
+          "src": "assets/icons/orbi/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "New post",
+      "url": "./#/new",
+      "icons": [
+        {
+          "src": "assets/icons/orbi/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

@@ -43,8 +43,9 @@ export function convAvatar(c, size = 52) {
 
 export function previewText(c) {
   const m = c.last_message;
-  if (!m) return c.is_group ? 'Group created — say hi! 👋' : 'Say hi! 👋';
+  if (!m) return c.is_group ? 'Group created — say hi!' : 'Say hi!';
   const who = m.sender_id === state.me.id ? 'You: ' : (c.is_group ? `${c.members.find(x => x.id === m.sender_id)?.display_name?.split(' ')[0] || 'Someone'}: ` : '');
-  if (m.deleted_at) return `${who}Message deleted`;
-  return who + (m.body || (m.image_path ? '📷 Photo' : ''));
+  if (m.deleted_at) return c.is_group ? 'Group chat' : 'Say hi!';     // unsent messages leave no trace
+  if (m.kind === 'poll') return `${who}Poll: ${m.body}`;
+  return who + (m.body || (m.view_once ? 'View-once photo' : m.audio_path ? 'Voice message' : m.shared_post_id ? 'Shared a post' : m.story_id ? 'Replied to a story' : m.image_path ? 'Photo' : ''));
 }

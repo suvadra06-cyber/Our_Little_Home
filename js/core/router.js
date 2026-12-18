@@ -2,7 +2,9 @@
 // Each screen module exports `default async function render(root, params)`
 // and may return a cleanup function, which runs when the screen is left
 // (used to unsubscribe Realtime channels, observers and timers).
-import { h, errorBox } from './ui.js';
+import { h, errorBox, closeAllOverlays } from './ui.js';
+import { animate } from './anim.js';
+import { markCurrent } from './layout.js';
 
 const routes = [];   // { re, keys, load, tab, hideTabbar }
 let current = { cleanup: null, token: 0 };
@@ -13,7 +15,13 @@ let host;
 export function route(pattern, load, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + pattern.replace(/\/:(\w+)/g, (_, k) => { keys.push(k); return '/([^/]+)'; }) + '/?$');
-  routes.push({ re, keys, load, ...opts });
+  routes.push({ re, keys, load, pattern, ...opts });
+}
+
+/** Removes a route again (the admin page is only registered for admins). */
+export function unroute(pattern) {
+  const i = routes.findIndex(r => r.pattern === pattern);
+  if (i >= 0) routes.splice(i, 1);
 }
 
 export const go = (path) => { location.hash = '#' + path; };
@@ -32,17 +40,20 @@ async function render() {
   const token = ++current.token;
   const found = match(path) || match('/');
 
-  // leave the old screen
+  // leave the old screen (and close any pop-up that was open on it)
+  closeAllOverlays();
+  window.dispatchEvent(new Event('olh:navigate'));
   scrollMemory.set(current.path, window.scrollY);
   try { current.cleanup?.(); } catch (e) { console.error(e); }
   current.cleanup = null; current.path = path;
 
   document.body.classList.toggle('hide-tabbar', !!found.r.hideTabbar);
-  document.querySelectorAll('.tabbar a').forEach(a =>
-    a.dataset.tab === found.r.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  markCurrent(found.r.tab, path);
 
-  const root = h('div', { class: `screen ${found.r.hideTabbar ? 'full' : ''}` });
+  const root = h('div', { class: `screen ${found.r.hideTabbar || found.r.full ? 'full' : ''} ${found.r.wide ? 'wide' : ''}` });
   host.replaceChildren(root);
+  // Short slide-in; a new page change cancels it cleanly (the old screen is already gone).
+  animate(root, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180 });
   try {
     const mod = await found.r.load();
     if (token !== current.token) return;

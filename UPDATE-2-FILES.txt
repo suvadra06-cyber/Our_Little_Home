@@ -1,0 +1,75 @@
+Orbi / Our Little Home — Update 2: files to put on GitHub (keep the same folders)
+
+REPLACE these existing files:
+  assets/icons/apple-touch-icon.png
+  assets/icons/favicon.svg
+  assets/icons/icon-192.png
+  assets/icons/icon-32.png
+  assets/icons/icon-512.png
+  assets/icons/maskable-512.png
+  css/app.css
+  index.html
+  js/admin/admin.js
+  js/app.js
+  js/auth/auth.js
+  js/auth/gate.js
+  js/chat/chats.js
+  js/chat/conversations.js
+  js/chat/thread.js
+  js/config.js
+  js/core/fx.js
+  js/core/realtime.js
+  js/core/router.js
+  js/core/ui.js
+  js/feed/compose.js
+  js/feed/feed.js
+  js/feed/post-card.js
+  js/feed/post.js
+  js/groups/group-info.js
+  js/groups/new-group.js
+  js/notifications/notifications.js
+  js/profile/profile.js
+  js/profile/settings.js
+  js/search/search.js
+  js/storage/media.js
+  js/stories/stories.js
+  js/us/us.js
+  manifest.webmanifest
+  sw.js
+ADD these new files:
+  assets/icons/orbi/apple-touch-icon.png
+  assets/icons/orbi/badge-72.png
+  assets/icons/orbi/badge.svg
+  assets/icons/orbi/favicon.svg
+  assets/icons/orbi/icon-192.png
+  assets/icons/orbi/icon-32.png
+  assets/icons/orbi/icon-512.png
+  assets/icons/orbi/maskable-192.png
+  assets/icons/orbi/maskable-512.png
+  assets/icons/orbi/maskable.svg
+  js/albums/albums.js
+  js/auth/accounts.js
+  js/chat/dock.js
+  js/chat/share-sheet.js
+  js/chat/voice.js
+  js/core/anim.js
+  js/core/brand.js
+  js/core/emoji-data.js
+  js/core/emoji-picker.js
+  js/core/layout.js
+  js/core/settings-store.js
+  js/feed/memories.js
+  js/feed/reels.js
+  js/notifications/push.js
+  js/profile/activity.js
+  js/profile/follow-list.js
+  js/profile/help.js
+  js/storage/camera.js
+  js/stories/story-editor.js
+  manifest-olh.webmanifest
+RUN once in Supabase → SQL Editor:
+  supabase/update-2.sql
+
+OPTIONAL (see README → Update 2 → Install, steps 3 and 4):
+  Google sign-in: Google Auth Platform + Supabase Google provider
+  Push: deploy supabase/functions/send-push (Verify JWT off), add secrets, put the public key in js/config.js

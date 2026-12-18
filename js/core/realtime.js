@@ -76,13 +76,16 @@ export const refreshBadges = debounce(async () => {
 
 // ---- Browser notifications (only while the app is open) --------------------
 const TEXT = {
-  like: 'liked your post 💖', comment: 'commented on your post', reply: 'replied to your comment',
-  new_member: 'joined Our Little Home 🎉', request: 'wants to join — tap to review', approved: 'Welcome home! 💖',
+  like: 'liked your post.', comment: 'commented on your post.', reply: 'replied to your comment.',
+  new_member: 'just joined.', request: 'wants to join — tap to review.', approved: 'Your account was approved. Welcome!',
+  story_view: 'viewed your story.', story_reaction: 'reacted to your story.', follow: 'started following you.',
+  follow_request: 'wants to follow you.', tag: 'tagged you in a post.', comment_like: 'liked your comment.', report: 'sent a report.',
 };
 
 async function maybeBrowserNotify(n) {
   if (!n || !('Notification' in window) || Notification.permission !== 'granted') return;
   if (localStorage.getItem('olh-browser-notify') === 'off') return;
+  if (localStorage.getItem('orbi-push') === 'on' && document.visibilityState !== 'visible') return;   // web push already shows it
   // Don't notify about the chat that is open and visible.
   if (n.type === 'message' && document.visibilityState === 'visible' && location.hash === `#/chat/${n.conversation_id}`) return;
   if (document.visibilityState === 'visible' && n.type !== 'message') return;  // in-app badge is enough
@@ -92,13 +95,15 @@ async function maybeBrowserNotify(n) {
     const { data } = await sb.from('profiles').select('display_name').eq('id', n.actor_id).maybeSingle();
     actor = data?.display_name || 'Someone';
   }
-  const title = n.type === 'message' ? actor : 'Our Little Home';
+  const { brand } = await import('./brand.js');
+  const title = n.type === 'message' ? actor : brand().name;
   const body = n.type === 'message' ? (n.body || 'New message')
     : n.type === 'approved' ? TEXT.approved
     : `${actor} ${TEXT[n.type] || ''}`.trim();
   const url = n.type === 'message' ? `#/chat/${n.conversation_id}`
-    : n.post_id ? `#/post/${n.post_id}` : n.type === 'request' ? '#/admin' : '#/notifications';
-  const opts = { body, icon: 'assets/icons/icon-192.png', badge: 'assets/icons/badge-72.png', tag: n.conversation_id || n.id, renotify: true, data: { url } };
+    : n.post_id ? `#/post/${n.post_id}` : (n.type === 'request' || n.type === 'report') ? '#/admin' : '#/notifications';
+  const dir = document.documentElement.dataset.brand === 'olh' ? 'assets/icons/' : 'assets/icons/orbi/';
+  const opts = { body, icon: dir + 'icon-192.png', badge: dir + 'badge-72.png', tag: n.conversation_id || n.id, renotify: true, data: { url } };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) await reg.showNotification(title, opts);

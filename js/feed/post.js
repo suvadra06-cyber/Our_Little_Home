@@ -1,9 +1,10 @@
 // One post with its comments. Comments can be replied to, edited and deleted.
 import { sb, q, read } from '../core/supa.js';
-import { state, isOwner } from '../core/store.js';
+import { state } from '../core/store.js';
 import { h, topbar, spinner, empty, errorBox, menu, confirmDialog, promptDialog, toastError, timeAgo, autoGrow, icon } from '../core/ui.js';
 import { avatar } from '../storage/media.js';
 import { postCard } from './post-card.js';
+import { getSettings, hasHiddenWord } from '../core/settings-store.js';
 
 export default async function render(root, { id }) {
   root.append(topbar({ title: 'Post', back: true }));
@@ -14,7 +15,7 @@ export default async function render(root, { id }) {
   try {
     [post] = await read('feed', { p_post: id, p_limit: 1 });
   } catch (e) { body.replaceChildren(errorBox(e, () => location.reload())); return; }
-  if (!post) { body.replaceChildren(empty('🫧', 'Post not found', 'It may have been deleted.', h('a', { class: 'btn', href: '#/' }, 'Back to feed'))); return; }
+  if (!post) { body.replaceChildren(empty('image', 'Post not found', 'It may have been deleted.', h('a', { class: 'btn', href: '#/' }, 'Back to feed'))); return; }
 
   const list = h('div', { class: 'comments', 'aria-label': 'Comments', 'aria-live': 'polite' });
   body.replaceChildren(
@@ -54,33 +55,63 @@ export default async function render(root, { id }) {
   }
 
   // ---- list ----
+  let showHidden = false;
   async function load() {
     try {
-      const rows = await read('post_comments', { p_post: post.id });
+      const all = await read('post_comments', { p_post: post.id });
+      allRows = all;
+      // Hidden words (Settings → Hidden words): such comments from others are tucked away.
+      const { hidden_words: words } = await getSettings();
+      const hidden = all.filter(r => r.author_id !== state.me.id && hasHiddenWord(r.body, words));
+      const rows = showHidden ? all : all.filter(r => !hidden.includes(r));
       post.comment_count = rows.length;
-      if (!rows.length) { list.replaceChildren(h('p', { class: 'center muted', style: { padding: '20px' } }, 'No comments yet. Say something sweet 💬')); return; }
+      if (!rows.length && !hidden.length) { list.replaceChildren(h('p', { class: 'center muted', style: { padding: '20px' } }, 'No comments yet. Start the conversation.')); return; }
       const top = rows.filter(r => !r.parent_id);
       const replies = rows.filter(r => r.parent_id);
-      list.replaceChildren(...top.flatMap(c => [comment(c, false), ...replies.filter(r => r.parent_id === c.id).map(r => comment(r, true))]));
+      list.replaceChildren(...[...top.flatMap(c => [comment(c, false), ...replies.filter(r => r.parent_id === c.id).map(r => comment(r, true))]),
+        hidden.length ? h('button', { type: 'button', class: 'linklike hidden-toggle', onclick: () => { showHidden = !showHidden; load(); } },
+          showHidden ? 'Hide comments with your hidden words' : `Show ${hidden.length} hidden comment${hidden.length === 1 ? '' : 's'}`) : null].filter(Boolean));
     } catch (e2) { list.replaceChildren(errorBox(e2, load)); }
   }
 
   function comment(c, isReply) {
     const mine = c.author_id === state.me.id;
-    const canDelete = mine || post.author_id === state.me.id || isOwner();
+    const canDelete = mine || post.author_id === state.me.id || state.me.role === 'owner' || ['admin', 'moderator'].includes(state.me.staff_role);
     const text = h('p', null, h('b', null, h('a', { href: `#/profile/${c.author_id}`, style: { textDecoration: 'none' } }, c.author.display_name)), ' ', c.body);
-    return h('div', { class: `comment ${isReply ? 'reply' : ''}` },
+    const likeBtn = h('button', { type: 'button', class: 'c-like', 'aria-pressed': String(!!c.liked), 'aria-label': c.liked ? 'Unlike comment' : 'Like comment' }, icon(c.liked ? 'heartFill' : 'heart'));
+    const likeCount = h('span', { class: 'c-likes' }, c.like_count ? (c.like_count === 1 ? '1 like' : `${c.like_count} likes`) : '');
+    likeBtn.onclick = async () => {
+      const v = !c.liked;
+      c.liked = v; c.like_count = (c.like_count || 0) + (v ? 1 : -1);
+      likeBtn.setAttribute('aria-pressed', String(v)); likeBtn.replaceChildren(icon(v ? 'heartFill' : 'heart'));
+      likeCount.textContent = c.like_count ? (c.like_count === 1 ? '1 like' : `${c.like_count} likes`) : '';
+      try {
+        if (v) await q(() => sb.from('comment_likes').insert({ comment_id: c.id }));
+        else await q(() => sb.from('comment_likes').delete().eq('comment_id', c.id).eq('user_id', state.me.id));
+      } catch (e) { if (!/already exists/.test(e.message)) { toastError(e); load(); } }
+    };
+    let lastTap = 0;
+    const el = h('div', { class: `comment ${isReply ? 'reply' : ''} ${c.restricted ? 'restricted' : ''}` },
       h('a', { href: `#/profile/${c.author_id}`, 'aria-label': c.author.display_name }, avatar(c.author, isReply ? 28 : 34)),
       h('div', { class: 'bubble' }, text,
         h('div', { class: 'meta' },
           h('time', { dateTime: c.created_at }, timeAgo(c.created_at)),
           c.edited_at ? h('span', null, 'edited') : null,
-          h('button', { type: 'button', onclick: () => setReply(c) }, 'Reply'),
-          (mine || canDelete) ? h('button', { type: 'button', 'aria-label': 'Comment options', onclick: () => menu([
+          likeCount,
+          h('button', { type: 'button', onclick: () => setReply(c.parent_id ? replyParent(c) : c) }, 'Reply'),
+          c.restricted ? h('span', { class: 'restricted-note' }, 'Only you and they can see this') : null,
+          (mine || canDelete) ? h('button', { type: 'button', 'aria-label': 'Comment options', onclick: (e) => menu([
             mine && { label: 'Edit', icon: 'edit', onClick: () => edit(c) },
             canDelete && { label: 'Delete', icon: 'trash', danger: true, onClick: () => del(c) },
-          ]) }, '•••') : null)));
+          ], { anchor: e.currentTarget, title: 'Comment options' }) }, icon('more')) : null)),
+      likeBtn);
+    // Double-tap a comment to like it.
+    el.addEventListener('pointerup', (e) => { if (e.target.closest('button, a')) return; const t = Date.now(); if (t - lastTap < 320 && !c.liked) likeBtn.click(); lastTap = t; });
+    return el;
   }
+  // Replies stay one level deep: replying to a reply answers its parent thread.
+  let allRows = [];
+  const replyParent = (c) => allRows.find(r => r.id === c.parent_id) || c;
 
   async function edit(c) {
     const t = await promptDialog('Edit comment', { value: c.body, multiline: true, maxLength: 1000 });

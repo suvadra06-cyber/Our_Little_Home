@@ -4,3 +4,6 @@ project_id = "wzrbiochvwimmvmwiilx"
 # The database calls this function with its own secret header, not a user login.
 [functions.notify-owner]
 verify_jwt = false
+
+[functions.send-push]
+verify_jwt = false

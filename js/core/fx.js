@@ -1,31 +1,17 @@
 // Sweet little animations: heart burst, floating hearts, confetti.
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('reduce-motion');
 
-/** Big heart that pops in the middle of an element (double-tap like). */
+/** Big heart that pops in the middle of an element (double-tap like). Short: pop 220 ms, fade 200 ms. */
 export function heartBurst(container) {
   const el = document.createElement('div');
-  el.className = 'heart-burst'; el.textContent = '💖'; el.setAttribute('aria-hidden', 'true');
+  el.className = 'heart-burst'; el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8 3.6 4.5 7.1 4.5c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.5 0 5.6 3.5 4.4 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>';
   container.append(el);
-  setTimeout(() => el.remove(), 900);
+  setTimeout(() => el.remove(), 750);
 }
 
-/** A few small hearts float up from a point (like button). */
-export function floatHearts(anchor, count = 6) {
-  if (reduced()) return;
-  const r = anchor.getBoundingClientRect();
-  const hearts = ['💖', '💕', '💗', '♡', '💞'];
-  for (let i = 0; i < count; i++) {
-    const el = document.createElement('span');
-    el.className = 'float-heart'; el.setAttribute('aria-hidden', 'true');
-    el.textContent = hearts[i % hearts.length];
-    el.style.left = `${r.left + r.width / 2 - 9}px`;
-    el.style.top = `${r.top}px`;
-    el.style.setProperty('--dx', `${(Math.random() - 0.5) * 80}px`);
-    el.style.animationDelay = `${i * 60}ms`;
-    document.body.append(el);
-    setTimeout(() => el.remove(), 1300 + i * 60);
-  }
-}
+/** Kept for older callers: the calm look has no floating hearts. */
+export function floatHearts() {}
 
 /** Confetti rain for ~2.5 s (welcome / approval). */
 export function confetti() {
@@ -37,7 +23,7 @@ export function confetti() {
   c.width = innerWidth * dpr; c.height = innerHeight * dpr;
   document.body.append(c);
   const ctx = c.getContext('2d'); ctx.scale(dpr, dpr);
-  const colors = ['#ff7eb3', '#f0507f', '#9b6bff', '#ffd1e3', '#c9a7ff', '#ffb36b'];
+  const colors = ['#c8366c', '#f08bb0', '#f6b38f', '#ffd9e5', '#86b996', '#5f8f6e'];
   const parts = Array.from({ length: Math.min(160, Math.round(innerWidth / 3)) }, () => ({
     x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.5,
     w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, vy: 2 + Math.random() * 3.5, vx: (Math.random() - 0.5) * 2,

@@ -17,20 +17,20 @@ export default async function render(root, { id }) {
     let c;
     try { c = (await loadConversations({ force: true })).find(x => x.id === id); }
     catch (e) { body.replaceChildren(errorBox(e, draw)); return; }
-    if (!c || !c.is_group) { body.replaceChildren(empty('🫧', 'Group not found', "You may have left it.", h('a', { class: 'btn', href: '#/chats' }, 'Back to chats'))); return; }
+    if (!c || !c.is_group) { body.replaceChildren(empty('users', 'Group not found', "You may have left it.", h('a', { class: 'btn', href: '#/chats' }, 'Back to chats'))); return; }
     const admin = c.my_role === 'admin';
 
     const photoBtn = h('button', { type: 'button', class: 'btn small', hidden: !admin }, icon('camera'), 'Change photo');
     photoBtn.onclick = async () => {
       const [f] = await pickFiles(); if (!f) return;
-      await busy(photoBtn, async () => { await uploadGroupPhoto(id, f); toast('Group photo updated 📸'); forgetConversations(); });
+      await busy(photoBtn, async () => { await uploadGroupPhoto(id, f); toast('Group photo updated'); forgetConversations(); });
       draw();
     };
     const renameBtn = h('button', { type: 'button', class: 'btn small', hidden: !admin }, icon('edit'), 'Rename');
     renameBtn.onclick = async () => {
       const n = await promptDialog('Group name', { value: c.name, maxLength: 50 });
       if (n == null || !n.trim() || n.trim() === c.name) return;
-      try { await rpc('group_update', { p_conv: id, p_name: n.trim(), p_avatar_path: null }); toast('Renamed ✨'); draw(); }
+      try { await rpc('group_update', { p_conv: id, p_name: n.trim(), p_avatar_path: null }); toast('Renamed'); draw(); }
       catch (e) { toastError(e); }
     };
     const addBtn = h('button', { type: 'button', class: 'btn primary small', hidden: !admin }, icon('plus'), 'Add people');
@@ -41,7 +41,7 @@ export default async function render(root, { id }) {
         const sel = picker.selected();
         if (!sel.length) return close();
         await rpc('group_add_members', { p_conv: id, p_members: sel.map(m => m.id) });
-        close(); toast(`Added ${sel.length} 💕`); draw();
+        close(); toast(`Added ${sel.length}`); draw();
       });
       return h('div', null, picker, h('div', { class: 'sheet-body', style: { paddingTop: '10px' } }, ok));
     }, { title: 'Add people' });
@@ -62,12 +62,12 @@ export default async function render(root, { id }) {
         h('a', { href: `#/profile/${m.id}`, class: 'grow', style: { textDecoration: 'none' } },
           h('div', { class: 'name' }, m.display_name, m.id === state.me.id ? h('span', { class: 'muted' }, ' (you)') : null),
           h('div', { class: 'sub' }, m.role === 'admin' ? 'Group admin' : (state.online.has(m.id) ? 'Online' : ''))),
-        admin && m.id !== state.me.id ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Options for ${m.display_name}`, onclick: () => menu([
+        admin && m.id !== state.me.id ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Options for ${m.display_name}`, onclick: (ev) => menu([
           { label: `Remove ${m.display_name}`, icon: 'trash', danger: true, onClick: async () => {
             if (!(await confirmDialog(`Remove ${m.display_name} from the group?`, { ok: 'Remove', danger: true }))) return;
             try { await rpc('group_remove_member', { p_conv: id, p_user: m.id }); toast('Removed'); draw(); } catch (e) { toastError(e); }
           } },
-        ]) }, icon('more')) : null))),
+        ], { anchor: ev.currentTarget }) }, icon('more')) : null))),
       h('div', { class: 'section' }, leave));
   }
   await draw();
